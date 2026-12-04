@@ -143,18 +143,21 @@ check(
   htmlClasses.every((name) => cssClasses.has(name)),
   htmlClasses.filter((c) => !cssClasses.has(c)).join(', ') || `${htmlClasses.length} classes`
 );
-// Кнопки создания — текстовые: плюс перед подписью читался как отдельный
-// крестик рядом с кнопкой, поэтому иконка убрана из обеих.
+// Кнопки создания несут один и тот же значок «плюс в круге» перед подписью:
+// он читается как добавление, а не как крестик закрытия.
 const buttonMarkup = (id) => {
   const at = srcHtml.indexOf(`id="${id}"`);
   const open = srcHtml.lastIndexOf('<button', at);
   const close = srcHtml.indexOf('</button>', at);
   return srcHtml.slice(open, close);
 };
-const buttonsWithIcon = ['create-playlist', 'new-browser-tab'].filter((id) => buttonMarkup(id).includes('<svg'));
+const buttonsWithIcon = ['create-playlist', 'new-browser-tab'].filter((id) => {
+  const markup = buttonMarkup(id);
+  return markup.includes('<circle cx="12" cy="12" r="8"') && markup.includes('M12 8.5v7M8.5 12h7');
+});
 check(
-  'the create buttons are text-only',
-  buttonsWithIcon.length === 0,
+  'the create buttons carry the add icon',
+  buttonsWithIcon.length === 2,
   buttonsWithIcon.join(', ') || 'create-playlist, new-browser-tab'
 );
 // Крестик в чипе центрируется гридом. Системный padding кнопки (1px 6px)
