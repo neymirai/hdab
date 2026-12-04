@@ -196,9 +196,10 @@ function harness(harnessOptions = {}) {
   const discoveryAbort = clientBlock('function abortDiscordDiscovery(', 'async function discoverDiscordGuilds(');
   // Поток подключения живёт в domains/discord-connect.js: guard источника и
   // проверка завершения остались в main.js, поэтому тест зовёт connectDiscord
-  // напрямую, а shutdownGuard читает ту же переменную, что и beginShutdown.
+  // напрямую. Срез начинается с инъекций: connectDiscord берёт статусный
+  // слой и guard завершения из этого же блока файла.
   const connectFn = connectSource.slice(
-    connectSource.indexOf('async function connectDiscord('),
+    connectSource.indexOf('let shutdownGuard = () => false;'),
     connectSource.indexOf('\nmodule.exports')
   );
   const connectCallable = `${connectFn}\nglobalThis.connectDiscord = connectDiscord;`;
@@ -213,9 +214,8 @@ function harness(harnessOptions = {}) {
     const getDiscordGeneration = () => discordGeneration;
     const getDiscordConnectController = () => discordConnectController;
     const setDiscordConnectController = controller => { discordConnectController = controller; };
-    // Поток подключения спрашивает завершение через инъекцию: beginShutdown
-    // меняет ту же переменную context.shutdownStarted.
-    const shutdownGuard = () => shutdownStarted;
+    // Завершение спрашивается через инъекцию: срезconnect-потока объявляет
+    // shutdownGuard сам, а setShutdownGuard ниже связывает его с context.
     // Голосовая сессия принадлежит домену: connect-путь работает через его API.
     // Аксессоры состояния — экспорт домена; сами joinVoiceSession,
     // resetVoiceSessionFlags и clearLastExternalVoiceEnd приходят в срез disconnect.
@@ -224,6 +224,15 @@ function harness(harnessOptions = {}) {
     ${PHASE_TIMEOUTS}
     ${clientTokenHelpers}
 ${voiceState}\n${disconnect}\n${clientMonitoring}\n${tokenHelpers}\n${discoveryAbort}\n${connectCallable}`,
+    context
+  );
+  // Проводка инъекций повторяет main.js: домен получает слой статусов и
+  // guard завершения после загрузки. Деструктуризация слоя статусов через
+  // Proxy ломала ровно этот шаг (захваченные no-op заглушки), поэтому тест
+  // обязан идти через настоящий setStatusLayer, а не через глобали VM.
+  vm.runInContext(
+    'setShutdownGuard(() => shutdownStarted);' +
+    ' setStatusLayer({ publishDiscordState, resetDiscordState, getDiscordState });',
     context
   );
   // Заглушка закрытия клиента изолирует guards завершения сессии от проверки
@@ -532,4 +541,31 @@ test('a second voice change after a kick does not republish state', async () => 
   );
   assert.equal(h.patches.length, patchesAfterFirst, 'a duplicate event must publish nothing');
   assert.equal(h.state.phase, phaseAfterFirst);
+});
+
+// Status layer wiring: main.js injects the layer after the module is loaded,
+// and connectDiscord must publish its phases through that injected layer.
+// The old destructuring through a Proxy froze no-op stubs at load time, so
+// authenticating/joining never reached the interface while tests stayed green.
+test('the injected status layer receives the authenticating and joining phases', async () => {
+  const h = harness();
+  const connecting = h.connect();
+  await flush();
+  assert.equal(
+    h.patches.some(patch => patch.phase === 'authenticating'),
+    true,
+    'authenticating phase must reach the injected status layer'
+  );
+
+  h.clients[0].finishLogin();
+  await flush();
+  assert.equal(
+    h.patches.some(patch => patch.phase === 'joining'),
+    true,
+    'joining phase must reach the injected status layer'
+  );
+
+  assert.equal((await connecting).ok, true);
+  assert.equal(h.patches.some(patch => patch.phase === 'connected'), true);
+  assert.equal(h.state.phase, 'connected');
 });

@@ -44,14 +44,16 @@ const {
 
 // --- Инъекции из main-процесса ---
 let shutdownGuard = () => false;
+// Слой статусов — изменяемый объект, и все вызовы идут через statusLayer.* .
+// Прежняя деструктуризация `const { publishDiscordState } = new Proxy(...)`
+// захватывала no-op заглушки в момент загрузки модуля: setStatusLayer из
+// main.js подменял только statusLayer, но не уже связанные константы, —
+// фазы authenticating/joining/connected молча не доходили до интерфейса.
 let statusLayer = {
-  publishDiscordState() {},
-  resetDiscordState() {},
+  publishDiscordState: () => {},
+  resetDiscordState: () => {},
   getDiscordState: () => ({})
 };
-const { publishDiscordState, resetDiscordState, getDiscordState } = new Proxy({}, {
-  get: (_target, property) => statusLayer[property]
-});
 function setStatusLayer(layer) { statusLayer = layer || statusLayer; }
 function setShutdownGuard(guard) { shutdownGuard = guard; }
 
@@ -126,8 +128,8 @@ async function connectDiscord(details = {}) {
         // преамбула выполняется синхронно раньше, чем отклонение предыдущей
         // попытки дочитает причину (отмена бустит поколение микрозадачей).
         clearLastExternalVoiceEnd();
-        resetDiscordState();
-        publishDiscordState({
+        statusLayer.resetDiscordState();
+        statusLayer.publishDiscordState({
           phase: 'authenticating',
           code: 'discordSigningIn',
           message: 'Выполняется вход в Discord…'
@@ -230,7 +232,7 @@ async function connectDiscord(details = {}) {
         }
 
         clearDeadline();
-        publishDiscordState({
+        statusLayer.publishDiscordState({
           phase: 'joining',
           code: 'voiceConnecting',
           args: { channel: channel.name },
@@ -289,7 +291,7 @@ async function connectDiscord(details = {}) {
         const channelName = channel.name || channel.id;
         if (!manualConnection) {
           const message = `Подключено к ${channelName}.`;
-          publishDiscordState({
+          statusLayer.publishDiscordState({
             phase: 'connected',
             code: 'connectedToChannel',
             args: { channel: channelName },
@@ -300,7 +302,7 @@ async function connectDiscord(details = {}) {
         }
         if (saved) {
           const message = `Подключено к ${channelName}. Данные сохранены на этом компьютере.`;
-          publishDiscordState({
+          statusLayer.publishDiscordState({
             phase: 'connected',
             code: 'connectedAndSaved',
             args: { channel: channelName },
@@ -311,7 +313,7 @@ async function connectDiscord(details = {}) {
         }
 
         const message = `Подключено к ${channelName}, но параметры не сохранены: ${saveError.message}`;
-        publishDiscordState({
+        statusLayer.publishDiscordState({
           phase: 'connected',
           code: 'connectedButNotSaved',
           args: { channel: channelName, error: saveError.message },
@@ -334,8 +336,8 @@ async function connectDiscord(details = {}) {
         if (external && generation === getDiscordGeneration()) {
           // Обработчик события уже опубликовал эту же ошибку: повторная отправка
           // даёт дубликат discord:status.
-          if (getDiscordState().code !== external.code) {
-            publishDiscordState({
+          if (statusLayer.getDiscordState().code !== external.code) {
+            statusLayer.publishDiscordState({
               phase: 'error',
               code: external.code,
               args: external.args || {},
@@ -368,7 +370,7 @@ async function connectDiscord(details = {}) {
           ? `Параметры сохранены, но аудио не запустилось: ${error.message || error}`
           : (error.message || 'Не удалось подключиться к Discord.');
         if (generation === getDiscordGeneration()) {
-          publishDiscordState({
+          statusLayer.publishDiscordState({
             phase: 'error',
             code,
             args: saved ? { error: error.message || String(error) } : (error.args || { error: message }),
