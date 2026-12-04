@@ -193,11 +193,14 @@ check(
   navMarkup('browser').includes(browserGlyph),
   'window glyph'
 );
-// «Библиотека» — книга с закладкой, а не прежний список строк.
+// «Библиотека» — официальный Octicon repo (книга с закладкой), залитый
+// currentColor: глобальный svg-стиль рисует контуром и без fill.
 check(
-  'the library nav icon is a book with a bookmark',
-  navMarkup('local').includes('M9 18H6a2.5') && navMarkup('local').includes('L9 22'),
-  'book + ribbon'
+  'the library nav icon is the GitHub repo glyph',
+  navMarkup('local').includes('M2 2.5A2.5 2.5 0 0 1 4.5 0h8.75') &&
+    navMarkup('local').includes('fill="currentColor"') &&
+    navMarkup('local').includes('stroke="none"'),
+  'Octicon repo'
 );
 // Значок вкладки красится цветом подписи в обоих состояниях, а не серым.
 check(
