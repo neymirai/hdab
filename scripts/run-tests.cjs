@@ -29,6 +29,7 @@ const EXPECTED_SUITES = [
   'test-ipc-events.cjs',
   'test-library-drag.cjs',
   'test-main-lifecycle.cjs',
+  'test-opus-prebuild.cjs',
   'test-opus-recovery.cjs',
   'test-pcm-backpressure.cjs',
   'test-pcm-worklet.cjs',

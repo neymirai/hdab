@@ -359,6 +359,26 @@ Fake Electron and a controllable clock: a quiet stretch keeps capture running, a
 real pause suspends after the idle window, resuming restores sources, and
 `releaseLiveSources()` keeps them desired.
 
+## Opus prebuild installer
+
+```powershell
+node .\scripts\tests\test-opus-prebuild.cjs
+```
+
+The installer is the only guard of the native Opus supply chain, and it had no
+test. The functions are sliced out of `scripts/prepare-opus-electron.js` and
+run with a fake `https` and a fake `tar`, no network: a payload whose SHA-256
+matches is accepted and lands on disk, a wrong hash is rejected and the partial
+file deleted, a redirect to plain HTTP is refused, a redirect chain longer than
+six and a non-200 answer are reported, and a redirect within HTTPS is followed.
+`main()` is driven end-to-end as well: it refuses a non-Windows host, an
+unexpected `@discordjs/opus` version and a package without the N-API v3
+declaration; a valid marker short-circuits the run without any download; and a
+stale marker re-downloads, verifies and stages the binary with a fresh marker.
+The published `ASSET_SHA256` itself is never forged — the download tests patch
+the constant to the hash of the test payload, and the real constant is used by
+the marker test.
+
 ## Opus pipeline recovery
 
 ```powershell
