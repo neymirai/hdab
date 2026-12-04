@@ -157,6 +157,13 @@ check(
   buttonsWithIcon.length === 0,
   buttonsWithIcon.join(', ') || 'create-playlist, new-browser-tab'
 );
+// Крестик в чипе центрируется гридом. Системный padding кнопки (1px 6px)
+// сужал контентную область, и иконка уезжала на 2px вправо от центра.
+check(
+  'the playlist close button resets the UA padding',
+  /\.playlist-chip-remove\s*\{[^}]*padding:\s*0\s*;/.test(srcCss),
+  '.playlist-chip-remove { padding: 0 }'
+);
 // var(--x) должен быть объявлен
 const usedVars = new Set([...srcCss.matchAll(/var\(--([a-z-]+)\)/g)].map((m) => m[1]));
 const definedVars = new Set([...srcCss.matchAll(/^\s*--([a-z-]+):/gm)].map((m) => m[1]));
