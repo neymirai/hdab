@@ -440,6 +440,10 @@ function renderPlaylists() {
     chip.dataset.playlistChip = item.id;
     const selectButton = document.createElement('button');
     selectButton.type = 'button';
+    // Класс обязателен: без него кнопка получает системный фон кнопки от
+    // Chromium, и имя плейлиста оказывается на лишнем прямоугольнике —
+    // у чипа «Все треки» (он сам кнопка с классом) такого фона нет.
+    selectButton.className = 'playlist-chip-select';
     selectButton.dataset.playlistSelect = item.id;
     selectButton.setAttribute('aria-pressed', String(item.id === activePlaylistId));
     selectButton.append(
@@ -1317,9 +1321,6 @@ list.addEventListener('click', event => {
 
 // Плейлисты: чипы, кнопки панели и меню состава.
 playlistsBar.addEventListener('click', event => {
-  // Клик по чипу снимает выделение текста: оно могло остаться от перетаскивания
-  // курсора, начатого вне полосы, а подписи чипов выделяемыми не являются.
-  if (window.getSelection) window.getSelection().removeAllRanges();
   const removeButton = event.target.closest('[data-remove-playlist]');
   if (removeButton) {
     event.preventDefault();
@@ -1365,6 +1366,20 @@ document.addEventListener('pointerdown', event => {
 });
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape') closePlaylistMenu();
+});
+
+// Интерфейс — как нативное приложение: его текст не выделяется. Протягивание
+// курсора или двойной клик по подписям иначе оставляют синий фон под текстом,
+// который висит до следующего клика (CSS user-select не убирает выделение,
+// созданное раньше). Выделение снимается в момент появления; поля ввода его
+// сохраняют — текст плейлиста, ссылки и токена копируют.
+document.addEventListener('selectionchange', () => {
+  const selection = window.getSelection && window.getSelection();
+  if (!selection || selection.isCollapsed) return;
+  const node = selection.anchorNode;
+  const host = node && (node.parentElement || node);
+  if (host && typeof host.closest === 'function' && host.closest('input, textarea, [contenteditable]')) return;
+  selection.removeAllRanges();
 });
 
 // Порядок треков меняется перетаскиванием, как у вкладок браузера. Строки

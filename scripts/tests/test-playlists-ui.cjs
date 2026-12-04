@@ -225,6 +225,9 @@ test('the playlists bar draws the library chip first and one chip per playlist',
   assert.equal(chips[1].classes.has('active'), false);
   const select = chips[1].children.find(child => child.dataset.playlistSelect === 'pl-1');
   assert.ok(select, 'the chip exposes a select button');
+  // Класс кнопке обязателен: без него Chromium рисует ей свой фон кнопки —
+  // белый прямоугольник под именем плейлиста.
+  assert.equal(select.className, 'playlist-chip-select', 'the select button must carry its class');
   assert.equal(select.textContent, 'Вечернее2');
   const remove = chips[1].children.find(child => child.dataset.removePlaylist === 'pl-1');
   assert.ok(remove, 'the chip exposes a remove button');

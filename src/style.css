@@ -43,7 +43,13 @@ body {
   color: var(--text);
   font: 13px/1.5 Inter, "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
   letter-spacing: .01em;
+  /* Интерфейс — как нативное приложение: подписи, чипы, подсказки и строки
+     состояния не выделяются. Раньше протягивание курсора или двойной клик
+     оставляли синее выделение текста, которое висело до следующего клика. */
+  user-select: none; -webkit-user-select: none;
 }
+/* Поля ввода остаются выделяемыми: имя плейлиста, ссылка и токен копируются. */
+input, textarea, select { user-select: text; -webkit-user-select: text; }
 button, input { font: inherit; }
 button { color: inherit; border: 0; cursor: pointer; }
 button:focus-visible, input:focus-visible { outline: 2px solid var(--accent-bright); outline-offset: 2px; }
@@ -306,9 +312,6 @@ h2 { margin: 0; color: var(--text); font-size: 19px; line-height: 1.3; font-weig
   border: 1px solid var(--line); border-top: 0; border-bottom: 0;
   background: var(--surface-raised);
   overflow-x: auto; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.18) transparent;
-  /* Подписи чипов — управление, не текст для копирования: двойной клик
-     выделял слово белым, и оно оставалось выделенным до следующего клика. */
-  user-select: none; -webkit-user-select: none;
 }
 .playlist-chip {
   min-height: 28px; flex: 0 0 auto;
@@ -321,6 +324,17 @@ h2 { margin: 0; color: var(--text); font-size: 19px; line-height: 1.3; font-weig
 }
 .playlist-chip:hover { color: var(--text); background: var(--btn-bg-hover); border-color: var(--btn-border-hover); }
 .playlist-chip.active { color: var(--text); background: var(--btn-bg-primary); border-color: var(--btn-border-hover); }
+/* Кнопка выбора внутри чипа: прозрачная, иначе Chromium рисует ей свой фон
+   кнопки, и имя плейлиста оказывается на чужом прямоугольнике. */
+.playlist-chip-select {
+  min-width: 0; min-height: 26px; flex: 1;
+  display: inline-flex; align-items: center; gap: 7px;
+  padding: 0 2px; border: 0; border-radius: 8px;
+  color: inherit; background: transparent;
+  font: inherit; font-size: 10px; font-weight: 650;
+  text-align: left; cursor: pointer;
+}
+.playlist-chip-select:focus-visible { outline: 2px solid var(--accent-bright); outline-offset: -2px; }
 .playlist-chip-name { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .playlist-chip-count {
   min-width: 19px; padding: 1px 5px;
@@ -360,7 +374,6 @@ h2 { margin: 0; color: var(--text); font-size: 19px; line-height: 1.3; font-weig
   border: 1px solid var(--line-strong); border-radius: 12px;
   background: var(--surface-raised);
   box-shadow: 0 18px 44px rgba(0,0,0,.5);
-  user-select: none; -webkit-user-select: none;
 }
 .playlist-menu-title { color: var(--subtle); font-size: 8px; font-weight: 750; letter-spacing: .11em; }
 .playlist-menu-items { display: flex; flex-direction: column; gap: 2px; max-height: 240px; overflow-y: auto; scrollbar-width: thin; }
