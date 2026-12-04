@@ -341,6 +341,18 @@ async function replaceFileAtomically(sourcePath, targetPath) {
   }
 }
 
+// Запись с fsync: rename подтверждает только метаданные, а содержимое файла
+// может не доехать до диска. Для базы с токеном и библиотекой это критично.
+async function writeFileDurably(filePath, data) {
+  const handle = await fs.promises.open(filePath, 'w');
+  try {
+    await handle.writeFile(data);
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+}
+
 async function writeSettingsDatabase() {
   if (!settingsDb || !settingsDbPath) throw new Error('База настроек ещё не инициализирована.');
   const backupPath = `${settingsDbPath}.bak`;
@@ -349,10 +361,18 @@ async function writeSettingsDatabase() {
   const data = Buffer.from(settingsDb.export());
   let mainCommitted = false;
 
-  await fs.promises.writeFile(tempPath, data);
+  await writeFileDurably(tempPath, data);
   try {
     await replaceFileAtomically(tempPath, settingsDbPath);
     mainCommitted = true;
+
+    // Проверка результата: rename мог «пройти» механически. Несовпадение
+    // размера — отказ: вызывающий код вернёт память к прежнему состоянию,
+    // а следующие запуски восстановятся из .tmp или .bak.
+    const committed = await fs.promises.stat(settingsDbPath);
+    if (!committed.isFile() || committed.size !== data.length) {
+      throw new Error('Не удалось подтвердить запись базы настроек: размер файла не совпадает.');
+    }
 
     // Refresh the backup only after the new main database is safely in place.
     // If backup refresh fails, the committed main DB remains valid and the old

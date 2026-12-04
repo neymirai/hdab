@@ -190,7 +190,72 @@ async function main() {
   console.log('Settings schema test passed: v3 → v4 migration and display names.');
 }
 
+// Надёжность записи: fsync перед rename, проверка результата и порядок
+// восстановления .tmp → основная → .bak. Профиль тот же: модуль
+// перезагружается, поэтому база читается с диска заново.
+async function testWriteDurability() {
+  const settingsPath = path.join(root, 'src', 'domains', 'settings.js');
+  const freshSettings = async () => {
+    delete require.cache[settingsPath];
+    const settings = require(settingsPath);
+    await settings.initializeSettingsDatabase();
+    return settings;
+  };
+
+  // 1. Запись идёт через временный файл и с fsync.
+  const settings = await freshSettings();
+  const realOpen = fs.promises.open;
+  const opens = [];
+  const syncs = [];
+  fs.promises.open = async (...args) => {
+    opens.push(args[0]);
+    const handle = await realOpen(...args);
+    const realSync = handle.sync.bind(handle);
+    handle.sync = () => { syncs.push(args[0]); return realSync(); };
+    return handle;
+  };
+  await settings.saveUiLanguage('en');
+  fs.promises.open = realOpen;
+
+  const tempPath = `${databasePath}.tmp`;
+  assert.ok(opens.includes(tempPath), 'the database must be written through its temporary file');
+  assert.ok(syncs.includes(tempPath), 'the temporary file must be fsynced before the rename');
+
+  // 2. Зафиксированный файл совпадает со снапшотом базы.
+  const exportedSize = Buffer.from(settings.getSettingsDatabase().export()).length;
+  assert.equal(fs.statSync(databasePath).size, exportedSize, 'the committed file must match the snapshot');
+  settings.closeSettingsDatabase();
+
+  // 3. Испорченный .tmp не переигрывает основную базу и удаляется.
+  fs.writeFileSync(tempPath, Buffer.from('partial garbage'));
+  const withBrokenTemp = await freshSettings();
+  assert.equal(await withBrokenTemp.loadUiLanguage(), 'en', 'a broken temporary file must not win');
+  withBrokenTemp.closeSettingsDatabase();
+  assert.equal(fs.existsSync(tempPath), false, 'a stale temporary file is cleaned up');
+
+  // 4. Валидный новый .tmp побеждает: прерванная запись — самое свежее
+  // состояние, и она фиксируется в основную базу.
+  const SQL = await initSqlJs();
+  const newer = new SQL.Database(new Uint8Array(fs.readFileSync(databasePath)));
+  newer.run("UPDATE app_preferences SET value = 'ru' WHERE key = 'language'");
+  fs.writeFileSync(tempPath, Buffer.from(newer.export()));
+  newer.close();
+  const withNewerTemp = await freshSettings();
+  assert.equal(await withNewerTemp.loadUiLanguage(), 'ru', 'an interrupted write must be replayed');
+  withNewerTemp.closeSettingsDatabase();
+  assert.equal(fs.existsSync(tempPath), false, 'a replayed temporary file is committed');
+
+  // 5. Испорченная основная база откатывается на backup.
+  fs.writeFileSync(databasePath, Buffer.from('corrupted main database'));
+  const fromBackup = await freshSettings();
+  assert.equal(await fromBackup.loadUiLanguage(), 'ru', 'the backup carries the last committed state');
+  fromBackup.closeSettingsDatabase();
+
+  console.log('Write durability test passed: fsync, verification and the .tmp → main → .bak order.');
+}
+
 main()
+  .then(() => testWriteDurability())
   .catch(error => {
     console.error(error);
     process.exitCode = 1;
