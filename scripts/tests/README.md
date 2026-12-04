@@ -71,6 +71,10 @@ node .\scripts\tests\test-ytdlp.cjs
 Progress-line parsing of yt-dlp output (percent, size, ETA, destination, merger
 with both relative and absolute paths), rejection of non-http links before
 spawning, and a clear error when the profile component is not installed yet.
+The suite also loads the domain with a fake `spawn` to cover shutdown: closing
+during a download kills the process tree and deletes the partial files, a
+download that already finished keeps its files, and a file outside the Downloads
+directory is never deleted.
 
 ## Component updates
 

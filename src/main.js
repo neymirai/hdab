@@ -110,7 +110,7 @@ discordConnectDomain.setShutdownGuard(() => shutdownStarted);
 // Домен загрузки видео: yt-dlp скачивает в папку Загрузок, прогресс уходит
 // в окно. Окно и guard завершения передаются так же, как медиа-домену.
 const mediaDownloadDomain = require('./domains/media-download.js');
-const { downloadVideo } = mediaDownloadDomain;
+const { downloadVideo, stopActiveYtDlpProcesses } = mediaDownloadDomain;
 mediaDownloadDomain.setShutdownGuard(() => shutdownStarted);
 
 // Домен обновлений внешних компонентов: yt-dlp и FFmpeg живут в профиле
@@ -285,6 +285,9 @@ app.on('before-quit', event => {
 
   const ffmpegCleanup = stopActiveFfmpegProcesses();
   const componentUpdatesCleanup = componentUpdatesDomain.abortActiveOperations();
+  // Активная загрузка yt-dlp останавливается вместе с приложением: процесс
+  // гасится деревом, недокачанный файл из Загрузок удаляется.
+  const ytdlpCleanup = stopActiveYtDlpProcesses();
   resetAudioState();
 
   let shutdownTimer = null;
@@ -293,7 +296,7 @@ app.on('before-quit', event => {
     new Promise(resolve => { shutdownTimer = setTimeout(resolve, 3_000); })
   ]).finally(() => clearTimeout(shutdownTimer));
   // The network deadline must never interrupt a database commit.
-  Promise.allSettled([settingsMutationPromise(), ffmpegCleanup, discordCleanup, componentUpdatesCleanup]).finally(() => {
+  Promise.allSettled([settingsMutationPromise(), ffmpegCleanup, discordCleanup, componentUpdatesCleanup, ytdlpCleanup]).finally(() => {
     shutdownComplete = true;
     app.quit();
   });

@@ -161,6 +161,7 @@ async function testShutdown({ first, rejectSettings = false, networkTimeout = tr
     settingsMutationPromise: () => settings.promise,
     stopActiveFfmpegProcesses: () => { calls.push('ffmpeg'); return ffmpeg.promise; },
     componentUpdatesDomain: { abortActiveOperations: () => { calls.push('components'); return Promise.resolve(true); } },
+    stopActiveYtDlpProcesses: () => { calls.push('ytdlp'); return Promise.resolve(true); },
     disconnectDiscord: () => { calls.push('discord'); return discord.promise; },
     cancelAudioIdleTimer: () => calls.push('idle'),
     stopIdleWatchdog: () => calls.push('watchdog'),
@@ -195,7 +196,7 @@ async function testShutdown({ first, rejectSettings = false, networkTimeout = tr
   app.emit('before-quit', event);
   app.emit('before-quit', event);
   assert.equal(prevented, 2);
-  assert.deepEqual(calls, ['ffmpeg', 'components', 'audio-reset', 'discord'], 'reentrant quit must not duplicate cleanup');
+  assert.deepEqual(calls, ['ffmpeg', 'components', 'ytdlp', 'audio-reset', 'discord'], 'reentrant quit must not duplicate cleanup');
   assert.equal(timers.get(1).delay, 3000);
   if (networkTimeout) timers.get(1).callback();
   else discord.resolve();
