@@ -1317,6 +1317,9 @@ list.addEventListener('click', event => {
 
 // Плейлисты: чипы, кнопки панели и меню состава.
 playlistsBar.addEventListener('click', event => {
+  // Клик по чипу снимает выделение текста: оно могло остаться от перетаскивания
+  // курсора, начатого вне полосы, а подписи чипов выделяемыми не являются.
+  if (window.getSelection) window.getSelection().removeAllRanges();
   const removeButton = event.target.closest('[data-remove-playlist]');
   if (removeButton) {
     event.preventDefault();
