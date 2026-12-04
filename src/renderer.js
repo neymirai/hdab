@@ -428,12 +428,16 @@ function renderPlaylists() {
   }
   if (!playlistsBar) return;
 
+  // Кнопка создания едет в конце строки, как «Новая вкладка» у вкладок
+  // браузера: replaceChildren её снимает, поэтому renderPlaylists обязан
+  // вернуть её на место — и в пустом состоянии тоже.
   playlistsBar.replaceChildren();
   if (!playlists.length) {
     const empty = document.createElement('p');
     empty.className = 'playlists-bar-empty';
     empty.textContent = t('noPlaylistsHint');
     playlistsBar.appendChild(empty);
+    if (createPlaylistButton) playlistsBar.appendChild(createPlaylistButton);
     return;
   }
   for (const item of playlists) {
@@ -461,6 +465,7 @@ function renderPlaylists() {
     chip.append(selectButton, removeButton);
     playlistsBar.appendChild(chip);
   }
+  if (createPlaylistButton) playlistsBar.appendChild(createPlaylistButton);
 }
 
 function chipText(text, className) {

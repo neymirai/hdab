@@ -103,7 +103,13 @@ function trackFixture(id, name) {
 function harness({ playlists = [] } = {}) {
   const registry = new Map();
   const element = id => {
-    if (!registry.has(id)) registry.set(id, new FakeElement('div', id));
+    if (!registry.has(id)) {
+      const node = new FakeElement(id === 'create-playlist' ? 'button' : 'div', id);
+      // Класс кнопки создания живёт в разметке: рендерер только переносит
+      // элемент в конец строки, поэтому песочница знает его заранее.
+      if (id === 'create-playlist') node.classes.add('playlist-create');
+      registry.set(id, node);
+    }
     return registry.get(id);
   };
   const created = [];
@@ -205,7 +211,8 @@ function harness({ playlists = [] } = {}) {
     renameButton: () => element('rename-playlist'),
     deleteButton: () => element('delete-playlist'),
     importButton: () => element('add-files'),
-    chips: () => [...element('playlists-bar').children],
+    chips: () => [...element('playlists-bar').children].filter(node => node.classes.has('playlist-chip')),
+    barChildren: () => [...element('playlists-bar').children],
     renderPlaylists: () => run('renderPlaylists()'),
     activePlaylistId: () => run('activePlaylistId'),
     current: () => run('current')
@@ -216,14 +223,28 @@ test('an empty library invites a playlist instead of a track list', () => {
   const h = harness({ playlists: [] });
   h.renderPlaylists();
 
-  assert.equal(h.chips().length, 1, 'no playlists means no chips');
-  assert.equal(h.playlistsBar().children[0].textContent, 'noPlaylistsHint');
+  assert.equal(h.chips().length, 0, 'no playlists means no chips');
+  assert.equal(h.barChildren()[0].textContent, 'noPlaylistsHint');
+  assert.equal(h.barChildren()[1].id, 'create-playlist', 'the create button stays available');
   assert.equal(h.libraryTitle().textContent, 'noPlaylists');
   assert.equal(h.trackCount().textContent, '0');
   assert.equal(h.importButton().disabled, true, 'import needs a selected playlist');
   assert.equal(h.importButton().title, 'importNeedsPlaylist');
   assert.equal(h.renameButton().hidden, true);
   assert.equal(h.deleteButton().hidden, true);
+});
+
+test('the create button rides the chips row like the browser new-tab button', () => {
+  const h = harness({
+    playlists: [playlistFixture('pl-1', 'Вечернее', [trackFixture('t1')])]
+  });
+  h.renderPlaylists();
+  // Кнопка создания — последний ребёнок строки: replaceChildren её снимает,
+  // поэтому renderPlaylists обязан вернуть её на место.
+  const children = h.barChildren();
+  assert.equal(children.length, 2, 'one chip and the create button');
+  assert.equal(children[1].id, 'create-playlist', 'the create button closes the row');
+  assert.equal(children[1].classes.has('playlist-create'), true);
 });
 
 test('the playlists bar draws one chip per playlist with its track count', () => {
