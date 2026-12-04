@@ -607,6 +607,10 @@ class AudioCaptureManager {
     this.desiredSources.set(id, { contents: sourceContents, gain: normalizedGain });
     await this.waitUntilReady();
 
+    // Пока запрос ждал готовности, аудиосистема могли закрыть: destroy()
+    // обнуляет captureWindow, и обращение к нему ниже упало бы TypeError.
+    if (this.destroyed) throw new Error('Аудиосистема уже закрыта.');
+
     if (sourceContents.isDestroyed()) {
       this.desiredSources.delete(id);
       throw new Error('Источник аудио закрылся во время подключения.');

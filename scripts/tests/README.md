@@ -286,6 +286,28 @@ Loads `src/audio/capture-preload.js` with fake Electron/WebAudio stubs and check
 that `capture:suspend` suspends the AudioContext, `capture:resume` resumes it, and
 adding a source revives a suspended context.
 
+## Capture manager
+
+```powershell
+node .\scripts\tests\test-capture-manager.cjs
+```
+
+The main-process half of the mixer, loaded fresh per test with a mocked
+Electron (`BrowserWindow`, `ipcMain`, `webContents`), a fake WebSocket server
+and controlled timers. It covers the source state machine — `addSource`
+clamping the gain, one request per source, promotion on `capture:source-started`,
+refusal of a stale `requestId` (the renderer is told to remove it), the
+ten-second timeout, `stopSource` cancelling versus keeping the source desired,
+gain pushed only to live sources — plus binary frames reaching the sink,
+`capture:source-ended` notifying the interface, the window crashing and being
+restarted with its desired sources restored, `capture:*` IPC from a foreign
+sender being ignored, `destroy()` rejecting pending work, `waitUntilReady`
+timing out with the `capture.html` hint, and the browser reconnect backoff
+after a source error. Writing it exposed a real defect: `addSource` did not
+re-check `destroyed` after awaiting readiness, so closing during a pending
+start raised `TypeError: Cannot read properties of null (reading 'webContents')`
+instead of a clean rejection — the test now drives exactly that race.
+
 ## Capture backpressure
 
 ```powershell

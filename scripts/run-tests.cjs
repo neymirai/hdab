@@ -15,6 +15,7 @@ const EXPECTED_SUITES = [
   'test-browser-tabs.cjs',
   'test-capture-backpressure.cjs',
   'test-capture-idle.cjs',
+  'test-capture-manager.cjs',
   'test-component-storage.cjs',
   'test-component-updates.cjs',
   'test-contracts.cjs',
