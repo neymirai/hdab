@@ -900,7 +900,7 @@ async function removeTrackById(trackId) {
 
   try {
     const result = await window.hdab.removeLibraryTrack(trackId);
-    if (!result?.removed) throw new Error(result?.message || 'Track was not removed.');
+    if (!result?.removed) throw new Error(result?.message || t('removeTrackRejected'));
     tracks.splice(index, 1);
     if (!wasCurrent && index < current) current -= 1;
     renderTracks();
@@ -1038,7 +1038,7 @@ async function reorderTracks(from, to, placeAfter) {
   renderTracks();
   try {
     const result = await window.hdab.reorderLibraryTracks(tracks.map(track => track.id));
-    if (!result?.ok) throw new Error('Порядок треков не сохранён.');
+    if (!result?.ok) throw new Error(t('reorderTracksRejected'));
   } catch (error) {
     // База — источник правды: при сбое записи возвращаем её порядок.
     console.error('Unable to reorder library tracks:', error);
