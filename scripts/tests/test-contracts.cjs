@@ -202,6 +202,19 @@ check(
     navMarkup('local').includes('stroke="none"'),
   'Octicon repo'
 );
+// Та же иконка в шапке библиотеки, цветом текста.
+const toolbarIconAt = srcHtml.indexOf('<span class="toolbar-icon">');
+const toolbarIcon = srcHtml.slice(toolbarIconAt, srcHtml.indexOf('</span>', toolbarIconAt));
+check(
+  'the library toolbar icon is the GitHub repo glyph',
+  toolbarIcon.includes('M2 2.5A2.5 2.5 0 0 1 4.5 0h8.75') && toolbarIcon.includes('fill="currentColor"'),
+  'Octicon repo'
+);
+check(
+  'the library toolbar icon paints in the text color',
+  /\.toolbar-icon\s*\{[^}]*color:\s*var\(--text\)/.test(srcCss),
+  '.toolbar-icon { color: var(--text) }'
+);
 // Значок вкладки красится цветом подписи в обоих состояниях, а не серым.
 check(
   'the browser tab icon paints in the text color',
