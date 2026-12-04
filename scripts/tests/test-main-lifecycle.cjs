@@ -55,7 +55,7 @@ async function testSingleInstance() {
       // Домен загрузки видео получает окно для прогресса.
       mediaDownloadDomain: { setMainWindow() {}, setShutdownGuard() {} },
       componentUpdatesDomain: { setMainWindow() {}, setShutdownGuard() {}, initialize() {} },
-      setPcmSink() {}, setPlayerHooks() {}, setAudioMainWindow() {}, setMediaMainWindow() {},
+      setPlayerHooks() {}, setAudioMainWindow() {}, setMediaMainWindow() {},
       pausePlayer() {}, resumePlayer() {},
       createCaptureManager() { return { waitUntilReady: () => Promise.resolve() }; },
       dialog: { showErrorBox(...args) { assert.fail(args.join(' ')); } }

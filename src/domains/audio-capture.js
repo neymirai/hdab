@@ -3,7 +3,9 @@
  *
  * Окно hdab-capture://internal/capture.html микширует источники (вкладки
  * браузера и локальный плеер) и отдаёт PCM-кадры. Main-процесс владеет окном
- * и связями, поэтому окно и два стока (PCM и плеер) передаются инъекцией.
+ * и связями: окно приходит инъекцией setMainWindow, пауза плеера — хуками
+ * setPlayerHooks, а PCM-кадры менеджер получает единственным путём —
+ * аргументом createCaptureManager.
  */
 
 // Окно и IPC каналы захвата — единственный нужный здесь API Electron.
@@ -25,7 +27,6 @@ try {
 
 // Инъекции из main-процесса.
 let mainWindow = null;
-let pcmSink = frame => {};
 let playerHooks = {
   suspend: () => {},
   resume: () => {}
@@ -34,9 +35,6 @@ let shutdownStarted = () => false;
 
 function setMainWindow(window) {
   mainWindow = window || null;
-}
-function setPcmSink(sink) {
-  pcmSink = typeof sink === 'function' ? sink : () => {};
 }
 function setPlayerHooks(hooks) {
   playerHooks = {
@@ -800,8 +798,8 @@ function syncPlayingTabs() {
 }
 
 function audioIsActive() {
-  // IPC о локальном плеере может опоздать или потеряться (перезагрузка
-  // renderer), поэтому фактическое звучание окна тоже считается активностью.
+  // Локальный плеер считается активным и по IPC от renderer, и по факту
+  // звучания окна: IPC может опоздать или потеряться (перезагрузка renderer).
   const localWindowAudible = Boolean(isWindowAlive() && contentsIsAudible(mainContents()));
   syncPlayingTabs();
   return idleAudioState.localPlaying || localWindowAudible || idleAudioState.playingTabs.size > 0;
@@ -899,7 +897,6 @@ async function attachLocalAudioCapture(contents) {
 
 module.exports = {
   setMainWindow,
-  setPcmSink,
   setPlayerHooks,
   setShutdownGuard,
   isWindowAlive,
@@ -938,6 +935,10 @@ module.exports = {
   },
   clearAllBrowserAudioBindings,
   handleLocalAudioPlaying(playing) {
+    // IPC приходит от событий play/pause/ended/error элемента <audio>: это
+    // самый ранний сигнал о локальном плеере, его и держим в флаге. Флаг
+    // участвует в audioIsActive() и разрешает «дозвон» ensureLocalAudioCapture.
+    idleAudioState.localPlaying = Boolean(playing);
     if (playing) {
       noteAudioActivity();
     } else {
@@ -949,6 +950,7 @@ module.exports = {
   resetLocalAudioState() {
     cancelAudioIdleTimer();
     stopIdleWatchdog();
+    idleAudioState.localPlaying = false;
     if (localAudioCaptureRetryTimer) clearTimeout(localAudioCaptureRetryTimer);
     localAudioCaptureRetryTimer = null;
     localAudioCaptureRetryAttempts = 0;
@@ -995,6 +997,10 @@ module.exports = {
   setWindow(window) { setMainWindow(window); },
   stopLocalPlayback(contents) {
     if (!contents || contents.isDestroyed()) return;
+    // Новая страница или пересоздание renderer: сигнал «играю» от старого
+    // документа больше не актуален, иначе флаг localPlaying навсегда
+    // заблокировал бы переход захвата в простой.
+    if (mainContents() === contents) idleAudioState.localPlaying = false;
     captureManager?.stopSource(contents.id);
   },
   noteAudioActivity,

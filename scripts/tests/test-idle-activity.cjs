@@ -97,7 +97,7 @@ class FakeContents extends EventEmitter {
   isCurrentlyAudible() { return this.audible; }
 }
 
-const captureCalls = { releaseLive: 0, suspend: 0, resume: 0, restore: 0 };
+const captureCalls = { releaseLive: 0, suspend: 0, resume: 0, restore: 0, addSource: 0 };
 const fakeManager = {
   sources: new Set(),
   pendingSources: new Map(),
@@ -107,7 +107,7 @@ const fakeManager = {
   resumeCapture() { captureCalls.resume += 1; },
   restoreDesiredSources() { captureCalls.restore += 1; },
   stopSource() {},
-  addSource() { return Promise.resolve(); }
+  addSource() { captureCalls.addSource += 1; return Promise.resolve(); }
 };
 I.setCaptureManager(fakeManager);
 
@@ -160,6 +160,40 @@ manager.captureWindow = null;
 manager.windowReady = false;
 manager.stopSource(7, { keepDesired: true });
 check('released source stays desired', !manager.sources.has(7) && manager.desiredSources.has(7));
+
+// Локальный плеер: IPC local-audio:playing — самый ранний сигнал, и флаг
+// localPlaying участвует в активности. Раньше флаг не выставлялся вовсе, и
+// ensureLocalAudioCapture («дозвон» потерянного источника) не работал.
+const suspendBefore = captureCalls.suspend;
+tab.emit('media-paused');
+tab.audible = false;
+
+I.handleLocalAudioPlaying(true);
+check('local playing keeps capture active',
+  I.getIdleState().localPlaying === true && I.audioIsActive() === true);
+I.scheduleAudioIdleCheck();
+runFakeTimers();
+check('local playing disarms the idle timer',
+  captureCalls.suspend === suspendBefore,
+  `suspend calls=${captureCalls.suspend}`);
+
+I.handleLocalAudioPlaying(false);
+check('local pause clears the flag', I.getIdleState().localPlaying === false);
+I.scheduleAudioIdleCheck();
+runFakeTimers();
+check('idle suspends after local pause',
+  captureCalls.suspend === suspendBefore + 1,
+  `suspend calls=${captureCalls.suspend}`);
+
+// Возобновление локального плеера поднимает захват и «дозванивается» до
+// локального источника, если он потерялся.
+const addSourceBefore = captureCalls.addSource;
+I.handleLocalAudioPlaying(true);
+check('resume re-attaches the local source',
+  captureCalls.addSource === addSourceBefore + 1 &&
+  captureCalls.resume > 0 &&
+  I.getIdleState().suspended === false,
+  `addSource=${captureCalls.addSource} resume=${captureCalls.resume}`);
 
 const failures = results.filter(r => !r.ok);
 for (const r of results) {

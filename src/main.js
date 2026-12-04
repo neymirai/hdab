@@ -31,56 +31,33 @@ const settingsDomain = require('./domains/settings.js');
 settingsDomain.setShutdownGuard(() => shutdownStarted);
 const {
   initializeSettingsDatabase,
-  migrateManagedLibraryFiles,
-  getSettingsDatabase,
-  getSettingsDatabasePath,
-  closeSettingsDatabase,
-  serializeSettingsMutation,
-  writeSettingsDatabase,
-  replaceFileAtomically,
-  isPathInside,
-  getLibraryAudioDirectory,
+  getSettingsMutationQueue,
   adoptLegacySafeStorageKey,
-  describeTokenReadFailure,
   selectDiscordProfile,
   loadDiscordProfile,
   loadLibraryTracks,
-  persistImportedLibraryTracks,
-  safeRemoveManagedLibraryFile,
   removeLibraryTrack,
   reorderLibraryTracks,
   loadUiLanguage,
-  saveUiLanguage,
-  SETTINGS_SCHEMA_VERSION
+  saveUiLanguage
 } = settingsDomain;
 
 const audioDomain = require('./domains/audio-capture.js');
 const {
-  setMainWindow: setAudioMainWindow,
-  setPcmSink,
   setPlayerHooks,
   createCaptureManager,
   startBrowserAudioCapture,
   stopBrowserAudioCapture,
   setBrowserAudioVolume,
-  clearAllBrowserAudioBindings,
   handleLocalAudioPlaying,
-  startIdleWatchdog,
-  stopIdleWatchdog,
-  scheduleAudioIdleCheck,
   resetLocalAudioState: resetAudioState,
-  isRegisteredAudioSource,
-  attachLocalCaptureAfterLoad: attachLocalAudioCapture,
-  ensureLocalAudioCapture,
-  stopLocalPlayback,
-  noteAudioActivity
+  isRegisteredAudioSource
 } = audioDomain;
 
 // Домен окна: BrowserWindow, guard вебви и статусный слой Discord.
 const appWindowDomain = require('./domains/app-window.js');
 const {
   createWindow,
-  sendDiscordStatus,
   resetDiscordState,
   publishDiscordState,
   getDiscordState,
@@ -275,9 +252,9 @@ app.whenReady().then(async () => {
 
     adoptLegacySafeStorageKey();
     await initializeSettingsDatabase();
-    // Инъекции аудио-домена: PCM-кадры идут в домен голоса, пауза плеера —
-    // в аудиоплеер @discordjs/voice.
-    setPcmSink(onPcmFrame);
+    // Инъекции аудио-домена: пауза плеера — в аудиоплеер @discordjs/voice,
+    // PCM-кадры менеджер захвата получает единственным путём — аргументом
+    // createCaptureManager (бывший setPcmSink был мёртвой инъекцией).
     setPlayerHooks({ suspend: pausePlayer, resume: resumePlayer });
     const captureManager = createCaptureManager(onPcmFrame);
     // Интерфейс должен открываться, даже если звуковой движок не поднялся:
