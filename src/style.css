@@ -362,7 +362,9 @@ input::placeholder { color: var(--text); opacity: .5; }
 .automatic-picker { display: grid; gap: 12px; }
 .manual-ids { padding-top: 13px; }
 .hint { min-height: 16px; margin: 11px 0 0; color: var(--subtle); font-size: 9px; }
-.discover-status { flex: 1; min-width: 160px; min-height: 37px; display: flex; align-items: center; margin: 0; padding: 8px 11px; border: 1px solid var(--line-soft); border-radius: 8px; background: rgba(255,255,255,.02); }
+/* Статус загрузки серверов — обычный текст без обводки: рамка вокруг
+     ответа выглядела как интерактивный элемент, хотя это просто подсказка. */
+.discover-status { flex: 1; min-width: 160px; display: flex; align-items: center; margin: 0; }
 
 /* Persistent player */
 .player-bar {
