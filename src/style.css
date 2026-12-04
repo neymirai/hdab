@@ -17,6 +17,17 @@
   --accent-bright: #cfd2d8;
   --accent-soft: rgba(255,255,255,.1);
   --radius: 14px;
+  /* Единый язык кнопок: образец — навигация сайдбара (.nav.sidebar-tab):
+     hairline-рамка, полупрозрачный фон 3% / 5% hover / 10% active,
+     компактный шрифт, без градиентов и теней. */
+  --btn-min-h: 34px;
+  --btn-bg: rgba(255,255,255,.03);
+  --btn-bg-hover: rgba(255,255,255,.05);
+  --btn-bg-active: rgba(255,255,255,.1);
+  --btn-bg-primary: rgba(255,255,255,.12);
+  --btn-border: var(--line);
+  --btn-border-hover: var(--line-strong);
+  --btn-radius: 11px;
 }
 
 * { box-sizing: border-box; }
@@ -174,22 +185,23 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 }
 .language-switch button {
   min-width: 32px;
-  height: 25px;
-  padding: 0 7px;
+  height: 26px;
+  padding: 0 8px;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: 8px;
   color: var(--muted);
   background: transparent;
   font-size: 9px;
   font-weight: 750;
   letter-spacing: .04em;
-  transition: color .14s ease, background .14s ease, border-color .14s ease;
+  cursor: pointer;
+  transition: color .15s ease, background .15s ease, border-color .15s ease;
 }
-.language-switch button:hover { color: var(--text); }
+.language-switch button:hover { color: var(--text); background: var(--btn-bg-hover); }
 .language-switch button.active {
-  border-color: rgba(255,255,255,.34);
+  border-color: var(--btn-border-hover);
   color: #fff;
-  background: rgba(255,255,255,.12);
+  background: var(--btn-bg-primary);
 }
 .page-content { min-height: 0; flex: 1; overflow: hidden; }
 .panel { width: 100%; height: 100%; padding: 29px 34px 24px; overflow: auto; }
@@ -220,10 +232,32 @@ h2 { margin: 0; color: #fff; font-size: 19px; line-height: 1.3; font-weight: 680
 
 
 /* Buttons and library */
-.primary { min-height: 39px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 0 15px; border: 1px solid var(--line-strong); border-radius: 9px; color: #fff; background: linear-gradient(135deg, #6d6f78, #4e5058); box-shadow: 0 5px 17px rgba(0,0,0,.28), inset 0 1px rgba(255,255,255,.2); font-size: 11px; font-weight: 700; transition: transform .15s ease, filter .15s ease, box-shadow .15s ease; }
+/* Единая база всех кнопок действий: та же логика, что у навигации сайдбара —
+   полупрозрачный фон накапливает свет при hover/active. Ни один класс не
+   добавляет градиентов, теней и смещений: кнопки различаются только
+   наполнением, геометрией и содержанием. */
+.primary, .secondary, .download-go, .browser-go, .browser-nav,
+.button-row .primary, .button-row .secondary {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: var(--btn-min-h); padding: 0 13px;
+  border: 1px solid var(--btn-border); border-radius: var(--btn-radius);
+  color: var(--muted); background: var(--btn-bg);
+  font-size: 10px; font-weight: 650; letter-spacing: .02em; line-height: 1.2;
+  text-decoration: none; white-space: nowrap; cursor: pointer;
+  transition: background .15s ease, color .15s ease, border-color .15s ease;
+}
+.primary:hover, .secondary:hover, .download-go:hover, .browser-go:hover, .browser-nav:hover:not(:disabled),
+.button-row .primary:hover, .button-row .secondary:hover {
+  color: var(--text); background: var(--btn-bg-hover); border-color: var(--btn-border-hover);
+}
+.primary:disabled, .secondary:disabled, .download-go:disabled, .browser-go:disabled, .browser-nav:disabled {
+  cursor: default; opacity: .5;
+}
 .primary svg { width: 16px; height: 16px; stroke-width: 2; }
-.primary:hover { filter: brightness(1.09); box-shadow: 0 7px 22px rgba(0,0,0,.34), inset 0 1px rgba(255,255,255,.2); transform: translateY(-1px); }
-.primary:active { transform: translateY(0); }
+
+/* Primary — главное действие: светлое наполнение и белый текст. */
+.primary, .download-go, .browser-go { color: #fff; background: var(--btn-bg-primary); border-color: var(--btn-border-hover); }
+.primary:hover, .download-go:hover, .browser-go:hover { background: rgba(255,255,255,.16); }
 .library-toolbar { min-height: 60px; display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 0 15px; border: 1px solid var(--line); border-bottom: 0; border-radius: 12px 12px 0 0; background: var(--surface-raised); }
 .library-toolbar-title { display: flex; align-items: center; gap: 10px; }
 .toolbar-icon { width: 27px; height: 27px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 8px; color: var(--accent-bright); background: rgba(255,255,255,.06); }
@@ -253,9 +287,7 @@ h2 { margin: 0; color: #fff; font-size: 19px; line-height: 1.3; font-weight: 680
 .download-bar { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 10px; margin-right: 16px; padding: 4px 5px 4px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-raised); }
 .download-bar input { min-width: 0; flex: 1; padding: 7px 0; border: 0; outline: 0; color: var(--text); background: transparent; font-size: 10px; }
 .download-bar input:focus { outline: 0; }
-.download-go { min-height: 32px; display: inline-flex; align-items: center; padding: 0 12px; border-radius: 7px; color: #fff; background: var(--accent); font-size: 10px; font-weight: 680; white-space: nowrap; }
-.download-go:hover { background: #6d6f78; }
-.download-go:disabled { cursor: default; opacity: .5; }
+.download-go { padding: 0 14px; }
 /* Максимум половины шапки: длинный путь обрезается по границе, не ломая ряд. */
 
 /* Разделитель между строкой загрузки и управлением громкостью — тот же
@@ -270,15 +302,12 @@ h2 { margin: 0; color: #fff; font-size: 19px; line-height: 1.3; font-weight: 680
 .address-leading svg { width: 17px; height: 17px; }
 .browser-toolbar input { min-width: 0; flex: 1; padding: 7px 0; border: 0; outline: 0; color: var(--text); background: transparent; font-size: 10px; }
 .browser-toolbar input:focus { outline: 0; }
-.browser-go { min-height: 32px; display: inline-flex; align-items: center; gap: 10px; padding: 0 12px; border-radius: 7px; color: #fff; background: var(--accent); font-size: 10px; font-weight: 680; }
-.browser-go:hover { background: #6d6f78; }
+.browser-go { padding: 0 14px; }
 .browser-go span { font-size: 14px; }
 .browser-nav {
-  width: 32px; height: 32px; flex: 0 0 32px;
+  width: var(--btn-min-h); height: var(--btn-min-h); flex: 0 0 var(--btn-min-h);
+  padding: 0;
   display: grid; place-items: center;
-  border: 1px solid var(--line); border-radius: 7px;
-  color: var(--muted); background: var(--surface-raised);
-  transition: background .14s ease, color .14s ease, border-color .14s ease;
 }
 .browser-nav svg { width: 15px; height: 15px; }
 .browser-nav:hover:not(:disabled) { border-color: var(--line-strong); background: var(--surface-hover); color: var(--text); }
@@ -291,7 +320,6 @@ h2 { margin: 0; color: #fff; font-size: 19px; line-height: 1.3; font-weight: 680
   font-size: 11px; line-height: 1.7;
 }
 
-.browser-go:disabled { cursor: default; opacity: .5; }
 webview { width: 100%; min-height: 0; flex: 1; display: flex; border: 0; background: #fff; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 
@@ -317,15 +345,13 @@ webview { width: 100%; min-height: 0; flex: 1; display: flex; border: 0; backgro
 .updates-row small { color: var(--subtle); font-size: 9px; }
 .updates-progress { position: relative; height: 6px; border-radius: 99px; background: var(--inset); overflow: hidden; }
 .updates-progress > span { display: block; height: 100%; width: 0; background: var(--accent-bright); transition: width .15s ease; }
-.button-row .primary, .button-row .secondary { min-height: 37px; }
+.button-row .primary, .button-row .secondary { min-height: var(--btn-min-h); }
 .button-dot { width: 6px; height: 6px; border-radius: 50%; background: #fff; }
-.secondary { min-height: 37px; display: inline-flex; align-items: center; justify-content: center; padding: 0 13px; border: 1px solid var(--line); border-radius: 8px; color: var(--muted); background: var(--surface-raised); font-size: 10px; font-weight: 650; text-decoration: none; cursor: pointer; }
-.secondary:hover { border-color: var(--line-strong); background: var(--surface-hover); color: var(--text); }
-.secondary:disabled { cursor: default; opacity: .55; }
 .discover-row { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
-.connection-mode { display: flex; gap: 6px; padding: 4px; border: 1px solid var(--line-soft); border-radius: 9px; }
-.connection-mode button { flex: 1; padding: 9px; border-radius: 6px; background: transparent; color: var(--muted); }
-.connection-mode button.active { background: var(--accent-soft); color: #fff; }
+.connection-mode { display: flex; gap: 6px; padding: 4px; border: 1px solid var(--line-soft); border-radius: 11px; background: var(--btn-bg); }
+.connection-mode button { flex: 1; padding: 9px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--muted); font-size: 10px; font-weight: 650; cursor: pointer; transition: background .15s ease, color .15s ease, border-color .15s ease; }
+.connection-mode button:hover { color: var(--text); background: var(--btn-bg-hover); }
+.connection-mode button.active { color: #fff; background: var(--btn-bg-primary); border-color: var(--btn-border-hover); }
 .connection-mode button:focus-visible { outline: 2px solid var(--accent-bright); outline-offset: 2px; }
 .automatic-picker { display: grid; gap: 12px; }
 .manual-ids { padding-top: 13px; }
@@ -353,8 +379,8 @@ webview { width: 100%; min-height: 0; flex: 1; display: flex; border: 0; backgro
 .controls button { width: 34px; height: 33px; display: grid; place-items: center; border-radius: 9px; color: var(--muted); background: transparent; }
 .controls button:hover { color: var(--text); background: rgba(255,255,255,.05); }
 .controls button svg { width: 20px; height: 20px; fill: none; }
-.controls .play { width: 40px; height: 40px; border: 1px solid var(--line-strong); border-radius: 50%; color: #fff; background: linear-gradient(145deg, #7c7e88, #54565e); box-shadow: 0 4px 14px rgba(0,0,0,.3); }
-.controls .play:hover { color: #fff; filter: brightness(1.12); background: linear-gradient(145deg, #8b8d97, #63656e); }
+.controls .play { width: 40px; height: 40px; border: 1px solid var(--btn-border-hover); border-radius: 50%; color: #fff; background: var(--btn-bg-primary); }
+.controls .play:hover { background: rgba(255,255,255,.16); }
 .controls .play svg { width: 20px; height: 20px; fill: currentColor; stroke: currentColor; }
 .timeline { display: flex; align-items: center; gap: 12px; color: var(--subtle); font-size: 10px; font-variant-numeric: tabular-nums; }
 .timeline input { min-width: 0; flex: 1; }
