@@ -11,6 +11,7 @@ const directory = path.join(__dirname, 'tests');
 // прогон сразу. Документация отставала молча — scripts/tests/README.md обещал
 // 16 наборов при 21 — поэтому инвентарь заставляет обновлять и описание тоже.
 const EXPECTED_SUITES = [
+  'test-app-dialog.cjs',
   'test-app-wiring.cjs',
   'test-browser-tabs.cjs',
   'test-capture-backpressure.cjs',
@@ -35,6 +36,7 @@ const EXPECTED_SUITES = [
   'test-pcm-worklet.cjs',
   'test-settings-schema.cjs',
   'test-token-storage.cjs',
+  'test-track-drag.cjs',
   'test-track-reorder.cjs',
   'test-voice-monitoring.cjs',
   'test-ytdlp.cjs'

@@ -181,6 +181,25 @@ appDialog.addEventListener('click', event => {
   dialogBackdropPressed = false;
 });
 
+// Нативный модальный <dialog> не удерживает фокус: Tab с последней кнопки
+// уводил фокус на страницу под модальным окном, где он читается скринридером
+// и активируется. Зацикливаем фокус между видимыми кнопками диалога.
+appDialog.addEventListener('keydown', event => {
+  if (event.key !== 'Tab') return;
+  const focusable = [dialogCancel, dialogConfirm].filter(button => button && !button.hidden);
+  if (!focusable.length) return;
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  const active = document.activeElement;
+  if (event.shiftKey && active === first) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && active === last) {
+    event.preventDefault();
+    first.focus();
+  }
+});
+
 function setDiscordMessageKey(key, args = {}) {
   discordMessageState = { kind: 'key', key, args };
   document.getElementById('discord-message').textContent = t(key, args);

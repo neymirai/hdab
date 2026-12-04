@@ -119,6 +119,34 @@ temporary profile directory. It verifies that the profile component is used,
 that a missing component reports a clear profile-path error instead of using a
 built-in copy, and that a `current.json` path traversal is ignored.
 
+## Application dialog
+
+```powershell
+node .\scripts\tests\test-app-dialog.cjs
+```
+
+The modal dialog's focus behaviour, sliced out of `src/renderer.js`: an alert
+hides Cancel and focuses OK, a confirm focuses the safe button first, Tab and
+Shift+Tab cannot leave the dialog (the fix — the native `<dialog>` does not
+trap focus, so focus used to reach the page behind the modal), Escape closes
+as a cancellation, focus returns to the element that opened the dialog, and
+dialogs queue instead of stealing each other. Only the boundaries intercept
+Tab; an intermediate Tab belongs to the browser.
+
+## Track drag and drop
+
+```powershell
+node .\scripts\tests\test-track-drag.cjs
+```
+
+The DOM handlers of the library list, the last untested interaction in the
+interface (the reorder model itself is covered by the settings schema suite):
+a file drag never starts a row reorder, `dragover` marks `drop-before`/
+`drop-after` by the cursor half and only on the target row, the dragged row
+itself receives no mark, a `dragleave` towards the remove button keeps the
+mark, `drop` reorders from the dragged index, a drop onto the dragged row is
+a no-op, and `dragend` clears the row, the marks and the stale index.
+
 ## Application wiring
 
 ```powershell
