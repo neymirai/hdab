@@ -1,0 +1,13 @@
+node_modules/
+dist/
+release/
+bin/*.exe
+# Прежнее расположение базы; приложение теперь пишет только в %APPDATA%/hdab.
+/data/*
+!/data/.gitkeep
+.env
+.env.*
+npm-debug.log*
+yarn-debug.log*
+.DS_Store
+Thumbs.db

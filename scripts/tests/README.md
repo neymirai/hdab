@@ -1,0 +1,268 @@
+# Local tests
+
+Run all regression suites from the project root:
+
+```powershell
+npm test
+npm run check
+```
+
+The runner discovers `test-*.cjs` and runs each suite in a separate Node process.
+`npm test` first runs `npm run check` (syntax check of every source file), so a
+broken file fails before the suites start.
+
+There are **21 suites**. Each is self-contained: real `src/` code is loaded into a
+`vm` sandbox with fake Electron / Discord / WebAudio stubs, so no application
+data, network or display is required. The yt-dlp suite needs the downloaded
+components installed in `%APPDATA%/hdab/components` but performs no download.
+
+Several suites do not `require` the sources: they slice real functions out of
+`src/main.js` or `src/domains/*.js` by marker pairs and compile the slices in a
+`vm` sandbox. A renamed or moved declaration therefore fails a boundary
+assertion instead of silently testing an empty slice. The suites that read
+`src/domains/discord-client.js` (session state, tokens, operation queue,
+discovery) and `src/domains/discord-voice.js` (voice state, monitoring, Opus
+pipeline) take those declarations from the slice itself and stub only the
+accessors that `main.js` uses to reach the domain.
+
+---
+
+## Run an individual suite
+
+Any suite can be run alone from the project root:
+
+```powershell
+node .\scripts\tests\<suite-name>.cjs
+```
+
+---
+
+## Contracts
+
+```powershell
+node .\scripts\tests\test-contracts.cjs
+```
+
+Cross-checks every interface seam that a refactor can silently break. It loads the
+real `src/preload.js` with a stubbed Electron, invokes each exposed API to record
+its IPC channels, and then verifies:
+
+- every `ipcRenderer.invoke`/`send` has a matching `ipcMain.handle`/`on`, and every
+  `ipcRenderer.on` subscription has a real emitter in the main process (capture
+  bridge channels included);
+- every `window.hdab.*` call in the renderer is exposed by the preload, and there is
+  no dead API left in the bridge;
+- every `getElementById` in the renderer (including the dynamic `*-panel` and
+  `connection-mode-*` ids) exists in `index.html`;
+- every CSS `var(--…)` used is declared, and every markup class has a rule;
+- the ru and en i18n tables define exactly the same key set, with no duplicates
+  inside a table, equal placeholder sets, and every key used by the renderer, the
+  markup or a main-process error code is present in **both** languages.
+
+## yt-dlp download
+
+```powershell
+node .\scripts\tests\test-ytdlp.cjs
+```
+
+Progress-line parsing of yt-dlp output (percent, size, ETA, destination, merger
+with both relative and absolute paths), rejection of non-http links before
+spawning, and a clear error when the profile component is not installed yet.
+
+## Component updates
+
+```powershell
+node .\scripts\tests\test-component-updates.cjs
+```
+
+Pure rules of the component updater: numeric version comparison for yt-dlp and
+FFmpeg, parsing of the GitHub release tag, `SHA2-512SUMS`, the FFmpeg checksum
+file, executable version output, error-code classification for the UI, and the
+safety of component-relative paths. No network, Electron or component binaries
+are required.
+
+## Component storage
+
+```powershell
+node .\scripts\tests\test-component-storage.cjs
+```
+
+Loads `src/domains/component-updates.js` with a mocked Electron `app` and a
+temporary profile directory. It verifies that the profile component is used,
+that a missing component reports a clear profile-path error instead of using a
+built-in copy, and that a `current.json` path traversal is ignored.
+
+## Application wiring
+
+```powershell
+node .\scripts\tests\test-app-wiring.cjs
+```
+
+Loads the **real** `src/main.js` with a mocked Electron and invokes the actual
+`discord:connect` and `discord:discover` handlers end-to-end. Marker-sliced
+suites and static contracts cannot see a broken wire between modules — a
+missing `require` in the voice domain crashed `discord:connect` with a
+`ReferenceError` while all 16 other suites stayed green. The Discord client is
+stubbed to reject the token immediately, so the check needs no network.
+
+## Domain contracts
+
+```powershell
+node .\scripts\tests\test-domain-imports.cjs
+```
+
+Guards the module split itself: every `src/domains/*.js` must import every
+external symbol it uses (a missing `require` is the failure that repeatedly broke
+launch), must export its API, must not reach into state owned by another file,
+and every name destructured from a local module must actually exist there — an
+import of a non-existent constant silently yields `undefined`, which is how
+`setTimeout(..., undefined)` once killed server discovery. The reverse rule
+closes the last hole: a name exported by a sibling module must be imported
+where it is called bare — that is how `disposeDiscordSession` crashed
+`discord:connect` by calling `setDiscordClient` without a `require`. The same
+name checks run against the hand-written wiring in `src/main.js`. The suite
+discovers the domains on disk, so a new module is checked without registration.
+
+## Discord discovery
+
+```powershell
+node .\scripts\tests\test-discord-discovery.cjs
+```
+
+Voice-only filtering, Stage exclusion, permission and full-channel reasons (a full
+channel stays available when the bot has the `MoveMembers` permission), the
+`permissionsUnknown` mark when the role cache could not be read, temporary-client
+cleanup, reuse of an active client only for the same token, and that discovery never
+saves the profile. The suite slices the real domain out of
+`src/domains/discord-client.js`.
+
+## Discord lifecycle
+
+```powershell
+node .\scripts\tests\test-discord-lifecycle.cjs
+```
+
+Manual vs automatic connection modes, saving the profile only after the voice
+connection reaches `Ready` (the token and bot tag are persisted; server and
+channel IDs deliberately are not), save-failure tolerance, cancellation of a
+superseded attempt, shutdown ordering, a kick/move stopping the connection with
+the unified message, and a kick landing during the initial join.
+
+## Voice connection monitoring
+
+```powershell
+node .\scripts\tests\test-voice-monitoring.cjs
+```
+
+Initial negotiation (`connecting`, `signalling`, `disconnected`, gateway errors)
+publishes no recovery; post-`Ready` recovery actually rejoins; a voice socket error
+(`ECONNRESET`) **recreates** the connection instead of reusing the dead one; external
+voice changes suppress recovery; exhaustion latches a terminal state. The suite
+slices the voice state and its helpers out of `src/domains/discord-voice.js`.
+
+## Connection picker
+
+```powershell
+node .\scripts\tests\test-discord-picker.cjs
+```
+
+Available channels only, independent automatic/manual IDs, mode reset when the
+settings section opens, a saved profile not forcing manual mode, message-clearing on
+a successful connection, and errors keeping the message line.
+
+## Translation rules
+
+```powershell
+node .\scripts\tests\test-i18n-rules.cjs
+```
+
+Main-process messages reach the interface as raw Russian text, so every exact phrase
+and regex head must still exist in the source and map to a key defined in both
+languages. The suite fails when a message is reworded and silently loses its
+translation.
+
+## Settings schema
+
+```powershell
+node .\scripts\tests\test-settings-schema.cjs
+```
+
+Creates a v3 `hdab.sqlite`, runs the real `initializeSettingsDatabase()` and checks
+the migration to v4 (display-name columns), survival of the old row, and name
+round-trips through `saveDiscordProfile()` / `loadDiscordProfile()`.
+
+## Saved token storage
+
+```powershell
+node .\scripts\tests\test-token-storage.cjs
+```
+
+The safeStorage key from the previous `soundbridge-mvp` profile is adopted only when
+the new profile has none, an existing key is never overwritten, and a decrypt failure
+produces the "paste the token again" instruction instead of raw OpenSSL text.
+
+## Main lifecycle and window
+
+```powershell
+node .\scripts\tests\test-main-lifecycle.cjs
+```
+
+Window creation, local-playback reset on navigation, reload behaviour and shutdown
+ordering (settings mutation queue, capture sources and voice session teardown).
+
+## FFmpeg lifecycle
+
+```powershell
+node .\scripts\tests\test-ffmpeg-lifecycle.cjs
+```
+
+Runtime timeout, kill-grace timer, output-size limit and cleanup on every failure
+path of `extractAudioFromVideo()`.
+
+## Capture idle (capture preload)
+
+```powershell
+node .\scripts\tests\test-capture-idle.cjs
+```
+
+Loads `src/audio/capture-preload.js` with fake Electron/WebAudio stubs and checks
+that `capture:suspend` suspends the AudioContext, `capture:resume` resumes it, and
+adding a source revives a suspended context.
+
+## Capture backpressure
+
+```powershell
+node .\scripts\tests\test-capture-backpressure.cjs
+```
+
+Eight-frame bound in the capture worklet, acknowledgement of dropped frames,
+encoder replacement and drain isolation.
+
+## Idle activity
+
+```powershell
+node .\scripts\tests\test-idle-activity.cjs
+```
+
+Fake Electron and a controllable clock: a quiet stretch keeps capture running, a
+real pause suspends after the idle window, resuming restores sources, and
+`releaseLiveSources()` keeps them desired.
+
+## PCM backpressure
+
+```powershell
+node .\scripts\tests\test-pcm-backpressure.cjs
+```
+
+Bounded writes to the Opus encoder, drain handling, replacement and isolation of a
+stale drain callback.
+
+## PCM worklet contract
+
+```powershell
+node .\scripts\tests\test-pcm-worklet.cjs
+```
+
+Feeds 5 seconds of stereo audio in 128-sample render quanta to the real
+`src/audio/pcm-stream.worklet.js` and checks exactly 250 frames of 20 ms
+(960 samples per channel, interleaved L/R) with every sample unchanged.

@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: file:; media-src 'self' file: blob:; connect-src 'self' ws://127.0.0.1:*; frame-src http: https:; object-src 'none'; base-uri 'self'; form-action 'self'">
+  <title>Hjvfy Discord Audio Bot</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-copy">
+        <b>Hjvfy Discord Audio Bot</b>
+      </div>
+    </div>
+
+    <div class="sidebar-section">
+      <button class="nav sidebar-tab active" data-tab="local" type="button">
+        <span data-i18n="library">Библиотека</span>
+        <svg class="tab-audio-indicator" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4h4l5 4V6l-5 4z"/><path d="M16.5 9a4.2 4.2 0 0 1 0 6"/></svg>
+      </button>
+      <button class="nav sidebar-tab" data-tab="browser" type="button">
+        <span data-i18n="browser">Браузер</span>
+      </button>
+      <div class="browser-tabs" id="browser-tabs" role="group" data-i18n-aria-label="browserTabs" aria-label="Вкладки браузера">
+        <button class="browser-tab-add" id="new-browser-tab" type="button" title="Новая вкладка">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          <span data-i18n="newTab">Новая вкладка</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="sidebar-footer">
+      <button class="nav sidebar-tab" data-tab="settings" type="button">
+        <span data-i18n="settings">Настройки</span>
+      </button>
+      <div class="sidebar-divider" aria-hidden="true"></div>
+      <div class="connection-card">
+        <span class="dot" id="status-dot"></span>
+        <div class="connection-copy">
+          <b id="connection-label" data-i18n="discordDisconnected">Discord не подключён</b>
+        </div>
+        <span class="connection-chevron" aria-hidden="true">›</span>
+      </div>
+      <div class="sidebar-version"><span class="version-mark"></span> Hjvfy Discord Audio Bot <span>1.0.0 · Windows</span></div>
+    </div>
+  </aside>
+
+  <main class="app-main">
+    <header class="topbar">
+      <form id="ytdlp-form" class="download-bar">
+        <div class="address-leading"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12M8 12l4 4 4-4M5 20h14"/></svg></div>
+        <input id="ytdlp-url" type="url" placeholder="Ссылка на видео" data-i18n-placeholder="ytdlpPlaceholder" data-i18n-aria-label="ytdlpAddress" aria-label="Ссылка на видео" spellcheck="false" autocomplete="off">
+        <button id="ytdlp-download" class="download-go" type="submit" data-i18n-title="ytdlpDownload" data-i18n-aria-label="ytdlpDownload" title="Скачать видео">
+          <span data-i18n="ytdlpDownload">Скачать</span>
+        </button>
+      </form>
+      <p id="ytdlp-status" class="sr-only" role="status" aria-live="polite"></p>
+        <div class="topbar-divider" aria-hidden="true"></div>
+        <div class="topbar-meta">
+        <div class="volume-control">
+          <div class="volume-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4h4l5 4V6l-5 4zM16 9a5 5 0 0 1 0 6M18.5 6.5a8.5 8.5 0 0 1 0 11"/></svg></div>
+          <span>VOL</span>
+          <input id="volume" type="range" min="0" max="1" step="0.01" value="1" data-i18n-aria-label="masterVolume" aria-label="Общая громкость">
+          <b id="volume-value">100%</b>
+        </div>
+        <div class="language-switch" id="language-switch" role="group" data-i18n-aria-label="languageLabel" aria-label="Язык интерфейса">
+          <button type="button" data-language="ru" class="active" aria-pressed="true">RU</button>
+          <button type="button" data-language="en" aria-pressed="false">EN</button>
+        </div>
+      </div>
+    </header>
+
+    <div class="page-content">
+      <section id="local-panel" class="panel local-panel" data-drop-label="Отпустите файлы, чтобы добавить в библиотеку">
+        <div class="library-toolbar">
+          <div class="library-toolbar-title">
+            <span class="toolbar-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14M5 10h14M5 15h9M5 20h6"/></svg></span>
+            <b data-i18n="allTracks">Все треки</b>
+            <span class="track-count" id="track-count">0</span>
+          </div>
+          <div class="library-toolbar-actions">
+            <button id="add-files" class="primary add-files" type="button" data-i18n="addFiles">Импортировать</button>
+          </div>
+        </div>
+
+        <div class="track-list" id="track-list">
+          <div class="empty">
+            <div class="empty-icon">♫</div>
+            <b data-i18n="libraryEmpty">Библиотека пока пуста</b>
+            <span data-i18n="emptyLibraryHint">Добавь аудиофайл или видео с аудиодорожкой</span>
+          </div>
+        </div>
+
+
+      </section>
+
+      <section id="browser-panel" class="panel browser-panel hidden">
+        <form id="browser-form" class="browser-toolbar">
+          <button id="browser-back" class="browser-nav" type="button" data-i18n-title="goBack" data-i18n-aria-label="goBack" title="Назад" aria-label="Назад" disabled>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+          </button>
+          <div class="address-leading"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17Z"/><path d="M3.8 9h16.4M8 4.5c2.5 2.2 3.2 5 3.2 7.5s-.7 5.3-3.2 7.5M16 4.5c-2.5 2.2-3.2 5-3.2 7.5s.7 5.3 3.2 7.5"/></svg></div>
+          <input id="browser-url" value="https://www.youtube.com" data-i18n-aria-label="browserAddress" aria-label="Адрес сайта" spellcheck="false">
+          <button class="browser-go" type="submit"><span data-i18n="go">Перейти</span><span>→</span></button>
+        </form>
+        <p id="browser-audio-status" class="sr-only" role="status" aria-live="polite"></p>
+        <div class="browser-view-frame" id="browser-view-frame">
+          <p id="browser-empty" class="browser-empty" data-i18n="browserEmpty">Вкладок нет. Нажми «Новая вкладка», чтобы открыть страницу.</p>
+        </div>
+      </section>
+
+      <section id="settings-panel" class="panel settings-panel hidden">
+        <div class="page-intro">
+          <div>
+            <h2 data-i18n="settingsTitle">Подключение Discord</h2>
+          </div>
+        </div>
+
+        <div class="settings-layout">
+          <div class="settings-card">
+            <div class="settings-fields">
+              <label><span data-i18n="tokenLabel">BOT TOKEN</span><input id="bot-token" type="password" data-i18n-placeholder="tokenPlaceholder" placeholder="Вставь токен Discord-бота" autocomplete="off"></label>
+              <div class="connection-mode" role="group" data-i18n-aria-label="connectionMode" aria-label="Способ подключения">
+                <button id="connection-mode-auto" class="active" type="button" aria-pressed="true" data-i18n="connectionModeAuto">Автоматически</button>
+                <button id="connection-mode-manual" type="button" aria-pressed="false" data-i18n="connectionModeManual">Вручную</button>
+              </div>
+              <div id="automatic-picker" class="automatic-picker">
+              <div class="discover-row">
+                <button id="discover-guilds" class="secondary" type="button" data-i18n="discoverGuilds">Загрузить сервера</button>
+                <p id="discovery-status" class="hint discover-status" aria-live="polite"></p>
+              </div>
+              <div class="two-col">
+                <label><span data-i18n="guildSelectLabel">СЕРВЕР</span><select id="guild-select"></select></label>
+                <label><span data-i18n="channelSelectLabel">ГОЛОСОВОЙ КАНАЛ</span><select id="channel-select"></select></label>
+              </div>
+              </div>
+              <div id="manual-ids" class="manual-ids hidden">
+                <div class="two-col">
+                  <label><span data-i18n="guildLabel">SERVER / GUILD ID</span><input id="guild-id" data-i18n-placeholder="guildPlaceholder" placeholder="ID сервера" inputmode="numeric"></label>
+                  <label><span data-i18n="channelLabel">VOICE CHANNEL ID</span><input id="channel-id" data-i18n-placeholder="channelPlaceholder" placeholder="ID голосового канала" inputmode="numeric"></label>
+                </div>
+              </div>
+            </div>
+            <div class="button-row">
+              <button id="connect" class="primary" type="button"><span class="button-dot"></span><span data-i18n="connectBot">Подключить бота</span></button>
+              <button id="disconnect" class="secondary" type="button" data-i18n="disconnectBot">Отключить</button>
+            </div>
+            <p id="discord-message" class="hint" aria-live="polite"></p>
+          </div>
+
+          <div class="settings-card updates-card">
+            <h3 class="settings-card-title" data-i18n="updatesTitle">Обновления компонентов</h3>
+            <p class="hint" data-i18n="updatesHint">yt-dlp и FFmpeg хранятся в профиле пользователя и обновляются автоматически.</p>
+            <div class="updates-grid">
+              <div class="updates-row">
+                <b data-i18n="updatesComponentYtDlp">yt-dlp</b>
+                <span id="updates-ytdlp-version">—</span>
+                <small id="updates-ytdlp-source"></small>
+              </div>
+              <div class="updates-row">
+                <b data-i18n="updatesComponentFfmpeg">FFmpeg</b>
+                <span id="updates-ffmpeg-version">—</span>
+                <small id="updates-ffmpeg-source"></small>
+              </div>
+            </div>
+            <div class="updates-progress" hidden><span id="updates-progress"></span></div>
+            <div class="button-row">
+              <button id="updates-check" class="secondary" type="button" data-i18n="updatesCheckButton">Проверить обновления</button>
+              <p id="updates-status" class="hint" role="status" aria-live="polite"></p>
+            </div>
+          </div>
+
+        </div>
+      </section>
+    </div>
+
+    <footer class="player-bar">
+      <div class="now-playing">
+        <div class="track-meta"><b id="track-name" data-i18n="playerNothing">Ничего не воспроизводится</b><small id="track-subtitle" data-i18n="playerChoose">Выбери файл из библиотеки</small></div>
+      </div>
+      <div class="transport">
+        <div class="controls">
+          <button id="prev" data-i18n-title="previous" data-i18n-aria-label="previous" title="Предыдущий" type="button" aria-label="Предыдущий трек"><svg viewBox="0 0 24 24"><path d="M6 5v14M19 6 8 12l11 6z"/></svg></button>
+          <button id="play" class="play" data-i18n-title="play" data-i18n-aria-label="play" title="Воспроизвести" type="button" aria-label="Воспроизвести"><svg viewBox="0 0 24 24"><path d="m8 5 11 7-11 7z"/></svg></button>
+          <button id="next" data-i18n-title="next" data-i18n-aria-label="next" title="Следующий" type="button" aria-label="Следующий трек"><svg viewBox="0 0 24 24"><path d="M18 5v14M5 6l11 6-11 6z"/></svg></button>
+        </div>
+        <div class="timeline"><span id="current-time">0:00</span><input id="seek" type="range" min="0" max="1000" value="0" data-i18n-aria-label="playbackPosition" aria-label="Позиция воспроизведения"><span id="duration">0:00</span></div>
+      </div>
+    </footer>
+  </main>
+
+  <dialog id="app-dialog" class="app-dialog" aria-labelledby="app-dialog-title" aria-describedby="app-dialog-message">
+    <div class="app-dialog-heading">
+      <span class="app-dialog-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v5M12 16h.01"/></svg></span>
+      <h2 id="app-dialog-title"></h2>
+    </div>
+    <p id="app-dialog-message" class="app-dialog-message"></p>
+    <div class="app-dialog-actions">
+      <button id="app-dialog-cancel" class="secondary" type="button"></button>
+      <button id="app-dialog-confirm" class="primary" type="button"></button>
+    </div>
+  </dialog>
+
+  <audio id="audio"></audio>
+  <script src="i18n.js"></script>
+  <script src="renderer.js"></script>
+</body>
+</html>

@@ -1,0 +1,182 @@
+/**
+ * Домен окна приложения.
+ *
+ * Владеет окном, политикой встроенного браузера (только http(s), никаких
+ * всплывающих окон) и статусным слоем Discord: discordState — единственный
+ * источник правды о подключении, publishDiscordState отправляет его в
+ * renderer. Композиция (whenReady, before-quit, регистрация IPC) остаётся
+ * в main.js.
+ */
+
+const { app, BrowserWindow, dialog } = require('electron');
+const path = require('node:path');
+const {
+  setMainWindow: setAudioMainWindow,
+  stopLocalPlayback,
+  scheduleAudioIdleCheck,
+  attachLocalCaptureAfterLoad: attachLocalAudioCapture,
+  resetLocalAudioState: resetAudioState
+} = require('./audio-capture.js');
+const { setMainWindow: setMediaMainWindow } = require('./media-import.js');
+
+// --- Состояние ---
+let win = null;
+const discordState = {
+  phase: 'disconnected',
+  code: '',
+  args: {},
+  message: '',
+  guild: null,
+  channel: null,
+  audio: 'idle',
+  attempt: 0
+};
+
+
+function isAllowedBrowserUrl(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl));
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+app.on('web-contents-created', (_event, contents) => {
+  contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+
+  contents.on('will-attach-webview', (attachEvent, webPreferences, params) => {
+    // Only the trusted local application window may create the embedded browser.
+    if (!win || contents !== win.webContents || !isAllowedBrowserUrl(params.src)) {
+      attachEvent.preventDefault();
+      return;
+    }
+
+    delete webPreferences.preload;
+    webPreferences.nodeIntegration = false;
+    webPreferences.nodeIntegrationInWorker = false;
+    webPreferences.contextIsolation = true;
+    webPreferences.sandbox = true;
+    webPreferences.webSecurity = true;
+    webPreferences.allowRunningInsecureContent = false;
+    params.allowpopups = false;
+  });
+
+  if (contents.getType() === 'webview') {
+    const validateNavigation = (navigationEvent, targetUrl) => {
+      if (!isAllowedBrowserUrl(targetUrl)) navigationEvent.preventDefault();
+    };
+    contents.on('will-navigate', validateNavigation);
+    contents.on('will-redirect', validateNavigation);
+  }
+});
+
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1180,
+    height: 780,
+    minWidth: 900,
+    minHeight: 620,
+    backgroundColor: '#101116',
+    webPreferences: {
+      // Preload лежит в src, а этот модуль — в src/domains.
+      preload: path.join(__dirname, '..', 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      webviewTag: true
+    }
+  });
+
+  const mainWindow = win;
+  const mainContents = mainWindow.webContents;
+  // Аудио-домен инициализируется раньше окна: передаём окно ему сейчас.
+  setAudioMainWindow(mainWindow);
+  setMediaMainWindow(mainWindow);
+  // Файлы интерфейса лежат в src, а этот модуль — в src/domains.
+  mainWindow.loadFile(path.join(__dirname, '..', 'index.html')).catch(error => {
+    console.error('Unable to load the Hjvfy Discord Audio Bot interface:', error);
+    if (mainWindow.isDestroyed()) return;
+    dialog.showErrorBox(
+      'Hjvfy Discord Audio Bot — ошибка загрузки',
+      `Не удалось открыть интерфейс приложения.\n\n${error.message || error}`
+    );
+    if (!mainWindow.isDestroyed()) mainWindow.destroy();
+    app.quit();
+  });
+  const resetLocalPlayback = () => {
+    stopLocalPlayback(mainContents);
+    scheduleAudioIdleCheck();
+  };
+  mainContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
+    if (isMainFrame && !isInPlace) resetLocalPlayback();
+  });
+  mainContents.on('render-process-gone', resetLocalPlayback);
+  mainContents.on('did-finish-load', () => {
+    attachLocalAudioCapture(mainContents);
+  });
+
+  win.on('closed', () => {
+    resetAudioState();
+    win = null;
+    if (process.platform !== 'darwin') app.quit();
+  });
+}
+
+
+function sendDiscordStatus(status, message = '', extra = {}) {
+  if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return;
+  win.webContents.send('discord:status', { status, message, ...extra });
+}
+
+function resetDiscordState() {
+  Object.assign(discordState, {
+    phase: 'disconnected',
+    code: '',
+    args: {},
+    message: '',
+    guild: null,
+    channel: null,
+    audio: 'idle',
+    attempt: 0
+  });
+}
+
+function publishDiscordState(patch = {}) {
+  Object.assign(discordState, patch);
+  sendDiscordStatus(discordState.phase, discordState.message || '', {
+    code: discordState.code || '',
+    args: discordState.args || {},
+    guild: discordState.guild || null,
+    channel: discordState.channel || null,
+    audio: discordState.audio || 'idle',
+    attempt: discordState.attempt || 0
+  });
+}
+
+
+app.on('second-instance', () => {
+  if (!win || win.isDestroyed()) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+});
+
+
+app.on('activate', () => {
+  if (!win) createWindow();
+});
+
+
+// --- Экспорт ---
+module.exports = {
+  createWindow,
+  sendDiscordStatus,
+  resetDiscordState,
+  publishDiscordState,
+  getDiscordState: () => discordState,
+  getWindow: () => win,
+  // Guard всех IPC-обработчиков: запрос только из окна приложения.
+  isTrustedWindowSender: event => Boolean(win && event.sender === win.webContents)
+};

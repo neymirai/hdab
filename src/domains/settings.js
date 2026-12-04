@@ -1,0 +1,854 @@
+/**
+ * Домен настроек и хранилища.
+ *
+ * SQLite (sql.js) с миграцией схемы, профиль Discord (шифрование через
+ * Windows safeStorage), язык интерфейса и треки библиотеки. Все мутации базы
+ * сериализуются одной очередью, чтобы запись не пересекалась с чтением.
+ */
+
+const { app } = require('electron');
+const { safeStorage } = require('electron');
+const fs = require('node:fs');
+const path = require('node:path');
+const { randomUUID } = require('node:crypto');
+const initSqlJs = require('sql.js/dist/sql-wasm-inline.js');
+const { discordConnectError } = require('./errors.js');
+
+// Признак закрытия приложения живёт в main-процессе: сюда он передаётся
+// явно, чтобы домен не зависел от порядка инициализации.
+let shutdownStarted = () => false;
+function setShutdownGuard(provider) {
+  shutdownStarted = typeof provider === 'function' ? provider : () => false;
+}
+
+// Куда распаковывается извлечённое из видео аудио.
+let libraryAudioDirectory = null;
+let settingsSql = null;
+let settingsDb = null;
+let settingsDbPath = null;
+let settingsMutationQueue = Promise.resolve();
+const LEGACY_SAFE_STORAGE_PROFILE_NAMES = ['soundbridge-mvp', 'Hjvfy Discord Audio Bot', 'SoundBridge'];
+
+// safeStorage держит ключ шифрования в файле Local State внутри папки userData.
+// После переименования приложения эта папка сменилась, поэтому токены, сохранённые
+// прежней версией, перестали расшифровываться. Один раз подхватываем старый ключ.
+function adoptLegacySafeStorageKey() {
+  try {
+    const userDataDirectory = app.getPath('userData');
+    const localStatePath = path.join(userDataDirectory, 'Local State');
+    if (fs.existsSync(localStatePath)) return false;
+
+    for (const legacyName of LEGACY_SAFE_STORAGE_PROFILE_NAMES) {
+      const legacyPath = path.join(app.getPath('appData'), legacyName, 'Local State');
+      if (!fs.existsSync(legacyPath)) continue;
+      fs.mkdirSync(userDataDirectory, { recursive: true });
+      fs.copyFileSync(legacyPath, localStatePath);
+      console.info(`Reused the safe storage key from the previous profile ${legacyPath}.`);
+      return true;
+    }
+  } catch (error) {
+    console.warn('Could not reuse the previous safe storage key:', error);
+  }
+  return false;
+}
+
+function describeTokenReadFailure(primaryMessage, backupMessage) {
+  const bothDecryptFailed = /decrypt/i.test(`${primaryMessage} ${backupMessage}`);
+  if (bothDecryptFailed) {
+    return 'Сохранённый токен зашифрован прежней версией приложения или другим профилем Windows и больше не читается. ' +
+      'Вставь токен бота заново и нажми «Подключить бота» — он сохранится с новым ключом.';
+  }
+  return `Не удалось прочитать сохранённый токен. Основная запись: ${primaryMessage}; резервная копия: ${backupMessage}`;
+}
+
+function getLibraryAudioDirectory() {
+  if (!libraryAudioDirectory) {
+    const storageDirectory = settingsDatabasePaths().directory;
+    libraryAudioDirectory = path.join(storageDirectory, 'library', 'extracted');
+  }
+  return libraryAudioDirectory;
+}
+const SETTINGS_SCHEMA_VERSION = 5;
+
+function settingsDatabasePaths() {
+  // База и библиотека живут в профиле пользователя — в той же папке, где
+  // Electron держит кеш вкладок. Перенос проекта между машинами не уносит
+  // токен, а удаление программы не трогает библиотеку и профиль Discord.
+  const directory = app.getPath('userData');
+  const database = path.join(directory, 'hdab.sqlite');
+  // Прежние расположения остаются источниками миграции: разработческое
+  // <проект>/data, устаревшее %APPDATA%/HDAB (другой регистр), SoundBridge
+  // и самая ранняя версия, писавшая в data рядом с exe.
+  const legacyDirectories = [
+    directory,
+    path.join(app.getAppPath(), 'data'),
+    path.join(app.getPath('appData'), 'HDAB'),
+    path.join(app.getPath('appData'), 'SoundBridge')
+  ];
+  if (app.isPackaged) legacyDirectories.push(path.join(path.dirname(app.getPath('exe')), 'data'));
+
+  return {
+    directory,
+    database,
+    backup: `${database}.bak`,
+    // Имена обоих поколений: SoundBridge и HDAB. Целевую папку отсекает
+    // проверка путей при миграции.
+    legacyDatabases: legacyDirectories.flatMap(legacyDirectory => ['soundbridge.sqlite', 'hdab.sqlite']
+      .map(fileName => path.join(legacyDirectory, fileName)))
+  };
+}
+
+function databaseIntegrityCheck(database) {
+  const result = database.exec('PRAGMA integrity_check');
+  return Boolean(result?.[0]?.values?.[0]?.[0] === 'ok');
+}
+
+async function initializeSettingsDatabase() {
+  // The inline build embeds the SQLite WebAssembly binary, so packaged
+  // Electron builds do not need a separately located .wasm asset.
+  settingsSql = await initSqlJs();
+
+  const paths = settingsDatabasePaths();
+  settingsDbPath = paths.database;
+  const tempPath = `${paths.database}.tmp`;
+  await fs.promises.mkdir(paths.directory, { recursive: true });
+  await fs.promises.mkdir(getLibraryAudioDirectory(), { recursive: true });
+
+  const openCandidate = async candidate => {
+    const bytes = await fs.promises.readFile(candidate);
+    const database = new settingsSql.Database(new Uint8Array(bytes));
+    if (!databaseIntegrityCheck(database)) {
+      database.close();
+      throw new Error('SQLite integrity check failed.');
+    }
+    return database;
+  };
+
+  // Migrate older profiles only when the current storage directory has no
+  // usable database. Copy rather than move so the previous data remains intact.
+  const targetCandidates = [tempPath, paths.database, paths.backup];
+  let targetHasValidDatabase = false;
+  for (const candidatePath of targetCandidates) {
+    if (!fs.existsSync(candidatePath)) continue;
+    try {
+      const candidateDb = await openCandidate(candidatePath);
+      candidateDb.close();
+      targetHasValidDatabase = true;
+      break;
+    } catch (error) {
+      console.warn(`Ignoring invalid Hjvfy Discord Audio Bot database candidate ${candidatePath}:`, error.message);
+    }
+  }
+
+  if (!targetHasValidDatabase) {
+    const migrationDatabases = paths.legacyDatabases.filter(Boolean);
+    const legacyCandidates = migrationDatabases.flatMap(databasePath => [
+      `${databasePath}.tmp`, databasePath, `${databasePath}.bak`
+    ]).filter(candidatePath => path.resolve(candidatePath) !== path.resolve(paths.database));
+    let legacySource = null;
+
+    for (const candidatePath of legacyCandidates) {
+      if (!fs.existsSync(candidatePath)) continue;
+      try {
+        const candidateDb = await openCandidate(candidatePath);
+        candidateDb.close();
+        legacySource = candidatePath;
+        break;
+      } catch (error) {
+        console.warn(`Ignoring invalid legacy settings candidate ${candidatePath}:`, error.message);
+      }
+    }
+
+    if (legacySource) {
+      const migrationTempPath = `${paths.database}.migration.tmp`;
+      const backupMigrationTempPath = `${paths.backup}.migration.tmp`;
+      try {
+        await fs.promises.copyFile(legacySource, migrationTempPath);
+        await replaceFileAtomically(migrationTempPath, paths.database);
+
+        // The primary database is now committed. Seed its backup from the same
+        // validated bytes; a backup-copy failure must not block app startup.
+        try {
+          await fs.promises.copyFile(paths.database, backupMigrationTempPath);
+          await replaceFileAtomically(backupMigrationTempPath, paths.backup);
+        } catch (backupError) {
+          console.warn('Could not seed the project-local settings backup during migration:', backupError);
+        }
+        console.info(`Migrated Hjvfy Discord Audio Bot settings from ${legacySource} to ${paths.database}.`);
+      } catch (migrationError) {
+        await fs.promises.rm(migrationTempPath, { force: true }).catch(() => {});
+        throw new Error(
+          `Не удалось перенести профиль в постоянную папку Hjvfy Discord Audio Bot. Старые данные сохранены. ${migrationError.message}`
+        );
+      } finally {
+        await fs.promises.rm(backupMigrationTempPath, { force: true }).catch(() => {});
+      }
+    }
+  }
+
+  // A complete .tmp may represent the newest save if Windows closed the app
+  // between writing the temp file and renaming it into place.
+  const candidates = [
+    { kind: 'temporary', file: tempPath },
+    { kind: 'primary', file: paths.database },
+    { kind: 'backup', file: paths.backup }
+  ];
+  const existingCandidates = candidates.filter(candidate => fs.existsSync(candidate.file));
+  const candidateErrors = [];
+  let loadedFrom = null;
+
+  for (const candidate of existingCandidates) {
+    try {
+      settingsDb = await openCandidate(candidate.file);
+      loadedFrom = candidate.kind;
+      break;
+    } catch (error) {
+      candidateErrors.push(`${candidate.kind}: ${error.message}`);
+    }
+  }
+
+  if (!settingsDb && existingCandidates.length) {
+    throw new Error(
+      `Не удалось открыть базу настроек, временный файл или резервную копию. Данные не перезаписаны. ${candidateErrors.join('; ')}`
+    );
+  }
+  if (!settingsDb) settingsDb = new settingsSql.Database();
+
+  const existingVersion = settingsDb.exec('PRAGMA user_version')?.[0]?.values?.[0]?.[0] || 0;
+  const schemaChanged = existingVersion < SETTINGS_SCHEMA_VERSION;
+  if (existingVersion > SETTINGS_SCHEMA_VERSION) {
+    throw new Error(`База настроек создана более новой версией Hjvfy Discord Audio Bot (schema ${existingVersion}).`);
+  }
+
+  settingsDb.run(`
+    CREATE TABLE IF NOT EXISTS discord_profile (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      token_ciphertext TEXT NOT NULL,
+      guild_id TEXT NOT NULL,
+      voice_channel_id TEXT NOT NULL,
+      guild_name TEXT NOT NULL DEFAULT '',
+      channel_name TEXT NOT NULL DEFAULT '',
+      bot_tag TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL
+    )
+  `);
+  // Version 4 adds display names. Existing v3 databases are upgraded in place;
+  // PRAGMA table_info keeps the migration idempotent for fresh databases too.
+  const profileColumns = new Set(
+    (settingsDb.exec('PRAGMA table_info(discord_profile)')?.[0]?.values || []).map(row => row[1])
+  );
+  for (const [column, definition] of [
+    ['guild_name', "TEXT NOT NULL DEFAULT ''"],
+    ['channel_name', "TEXT NOT NULL DEFAULT ''"],
+    ['bot_tag', "TEXT NOT NULL DEFAULT ''"]
+  ]) {
+    if (!profileColumns.has(column)) settingsDb.run(`ALTER TABLE discord_profile ADD COLUMN ${column} ${definition}`);
+  }
+  settingsDb.run(`
+    CREATE TABLE IF NOT EXISTS library_tracks (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      source_path TEXT NOT NULL,
+      playback_path TEXT NOT NULL,
+      extracted_from_video INTEGER NOT NULL DEFAULT 0,
+      managed_file INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      position INTEGER NOT NULL DEFAULT 0
+    )
+  `);
+  // Version 5 adds the explicit library order: до сих пор порядок был
+  // неявным (created_at, rowid) и перетаскивание негде было сохранить.
+  const trackColumns = new Set(
+    (settingsDb.exec('PRAGMA table_info(library_tracks)')?.[0]?.values || []).map(row => row[1])
+  );
+  if (!trackColumns.has('position')) {
+    settingsDb.run('ALTER TABLE library_tracks ADD COLUMN position INTEGER NOT NULL DEFAULT 0');
+    // Бэкофилл прежним порядком: существующая библиотека не должна
+    // перестроиться при обновлении.
+    const ordered = settingsDb.exec('SELECT id FROM library_tracks ORDER BY created_at ASC, rowid ASC');
+    (ordered[0]?.values || []).forEach(([id], index) => {
+      settingsDb.run('UPDATE library_tracks SET position = ? WHERE id = ?', [index, id]);
+    });
+  }
+  settingsDb.run('CREATE INDEX IF NOT EXISTS idx_library_tracks_created ON library_tracks(created_at)');
+  settingsDb.run(`
+    CREATE TABLE IF NOT EXISTS app_preferences (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )
+  `);
+  settingsDb.run(`PRAGMA user_version = ${SETTINGS_SCHEMA_VERSION}`);
+
+  if (loadedFrom === 'temporary' || loadedFrom === 'backup' || schemaChanged) {
+    await writeSettingsDatabase();
+    if (loadedFrom === 'temporary' || loadedFrom === 'backup') {
+      console.warn(`Hjvfy Discord Audio Bot settings database was restored from its ${loadedFrom} file.`);
+    } else if (schemaChanged) {
+      console.info(`Hjvfy Discord Audio Bot database schema migrated to version ${SETTINGS_SCHEMA_VERSION}.`);
+    }
+  } else {
+    // A temp left by an interrupted/failed write is ignored when the primary
+    // database passed integrity_check.
+    await fs.promises.rm(tempPath, { force: true }).catch(() => {});
+  }
+
+  await migrateManagedLibraryFiles(paths);
+}
+
+async function migrateManagedLibraryFiles(paths) {
+  if (!settingsDb) return;
+  const newLibraryDirectory = getLibraryAudioDirectory();
+  const legacyLibraryDirectories = paths.legacyDatabases
+    .map(databasePath => path.join(path.dirname(databasePath), 'library', 'extracted'))
+    .filter(oldLibraryDirectory =>
+      path.resolve(oldLibraryDirectory) !== path.resolve(newLibraryDirectory)
+      && fs.existsSync(oldLibraryDirectory));
+  if (!legacyLibraryDirectories.length) return;
+
+  const rows = settingsDb.exec(`
+    SELECT id, playback_path FROM library_tracks WHERE managed_file = 1
+  `);
+  if (!rows.length) return;
+
+  let changed = false;
+  for (const [id, oldPath] of rows[0].values) {
+    const resolvedOld = path.resolve(String(oldPath));
+    const oldLibraryDirectory = legacyLibraryDirectories.find(directory => isPathInside(directory, resolvedOld));
+    if (!oldLibraryDirectory || !fs.existsSync(resolvedOld)) continue;
+    const destination = path.join(newLibraryDirectory, `${randomUUID()}.flac`);
+    try {
+      await fs.promises.copyFile(resolvedOld, destination);
+      settingsDb.run('UPDATE library_tracks SET playback_path = ? WHERE id = ?', [destination, id]);
+      changed = true;
+    } catch (error) {
+      console.warn('Could not migrate an extracted library audio file:', error);
+      await fs.promises.rm(destination, { force: true }).catch(() => {});
+    }
+  }
+  if (changed) await writeSettingsDatabase();
+}
+
+async function replaceFileAtomically(sourcePath, targetPath) {
+  try {
+    await fs.promises.rename(sourcePath, targetPath);
+  } catch (error) {
+    // Windows may refuse to rename over an existing target. The previous
+    // backup remains available while the main database is being replaced.
+    if (!['EEXIST', 'EPERM', 'ENOTEMPTY'].includes(error.code)) throw error;
+    await fs.promises.rm(targetPath, { force: true });
+    await fs.promises.rename(sourcePath, targetPath);
+  }
+}
+
+async function writeSettingsDatabase() {
+  if (!settingsDb || !settingsDbPath) throw new Error('База настроек ещё не инициализирована.');
+  const backupPath = `${settingsDbPath}.bak`;
+  const tempPath = `${settingsDbPath}.tmp`;
+  const backupTempPath = `${backupPath}.tmp`;
+  const data = Buffer.from(settingsDb.export());
+  let mainCommitted = false;
+
+  await fs.promises.writeFile(tempPath, data);
+  try {
+    await replaceFileAtomically(tempPath, settingsDbPath);
+    mainCommitted = true;
+
+    // Refresh the backup only after the new main database is safely in place.
+    // If backup refresh fails, the committed main DB remains valid and the old
+    // backup is kept rather than turning a successful save into a failure.
+    try {
+      await fs.promises.copyFile(settingsDbPath, backupTempPath);
+      await replaceFileAtomically(backupTempPath, backupPath);
+    } catch (backupError) {
+      console.warn('Could not refresh the settings database backup:', backupError);
+    }
+  } catch (error) {
+    // A runtime write failure is rolled back by the caller. Do not leave this
+    // failed mutation as a valid .tmp that startup could later replay.
+    await fs.promises.rm(tempPath, { force: true }).catch(() => {});
+    throw error;
+  } finally {
+    await fs.promises.rm(backupTempPath, { force: true }).catch(() => {});
+    if (mainCommitted) await fs.promises.rm(tempPath, { force: true }).catch(() => {});
+  }
+}
+
+function serializeSettingsMutation(operation) {
+  if (shutdownStarted()) return Promise.reject(new Error('Приложение закрывается.'));
+  const pending = settingsMutationQueue.then(operation, operation);
+  settingsMutationQueue = pending.catch(() => {});
+  return pending;
+}
+
+async function persistImportedLibraryTracks(importedFiles) {
+  return serializeSettingsMutation(async () => {
+  if (!settingsDb) throw new Error('База данных библиотеки ещё не готова.');
+  if (!Array.isArray(importedFiles) || importedFiles.length === 0) return { tracks: [], duplicates: [] };
+
+  const previousDatabase = Buffer.from(settingsDb.export());
+  const savedTracks = [];
+  const duplicates = [];
+  let transactionOpen = false;
+  try {
+    settingsDb.run('BEGIN IMMEDIATE');
+    transactionOpen = true;
+    const statement = settingsDb.prepare(`
+      INSERT INTO library_tracks
+      (id, name, source_path, playback_path, extracted_from_video, managed_file, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `);
+    try {
+      for (const file of importedFiles) {
+        const track = {
+          id: randomUUID(),
+          name: String(file.name || path.basename(file.path)),
+          sourcePath: String(file.sourcePath || file.path),
+          path: String(file.path),
+          extractedFromVideo: Boolean(file.extractedFromVideo),
+          managedFile: Boolean(file.managedFile),
+          createdAt: new Date().toISOString()
+        };
+        const alreadyStored = settingsDb.exec(
+          'SELECT 1 FROM library_tracks WHERE source_path = ? LIMIT 1',
+          [track.sourcePath]
+        );
+        if (alreadyStored.length && alreadyStored[0].values.length) {
+          // Копию, сделанную ради уже добавленного файла, убираем, чтобы не копить мусор.
+          if (track.managedFile) await safeRemoveManagedLibraryFile(track.path);
+          duplicates.push(track.name);
+          continue;
+        }
+        statement.run([
+          track.id,
+          track.name,
+          track.sourcePath,
+          track.path,
+          track.extractedFromVideo ? 1 : 0,
+          track.managedFile ? 1 : 0,
+          track.createdAt
+        ]);
+        savedTracks.push(track);
+      }
+    } finally {
+      statement.free();
+    }
+    settingsDb.run('COMMIT');
+    transactionOpen = false;
+    await writeSettingsDatabase();
+    return { tracks: savedTracks.map(track => ({ ...track, available: fs.existsSync(track.path) })), duplicates };
+  } catch (error) {
+    if (transactionOpen) {
+      try { settingsDb.run('ROLLBACK'); } catch {}
+    }
+    settingsDb.close();
+    settingsDb = new settingsSql.Database(new Uint8Array(previousDatabase));
+    for (const track of savedTracks) {
+      if (track.managedFile) await safeRemoveManagedLibraryFile(track.path);
+    }
+    throw error;
+  }
+  });
+}
+
+function loadLibraryTracks() {
+  if (!settingsDb) throw new Error('База данных библиотеки ещё не готова.');
+  const result = settingsDb.exec(`
+    SELECT id, name, source_path, playback_path, extracted_from_video, managed_file, created_at
+    FROM library_tracks ORDER BY position ASC, rowid ASC
+  `);
+  if (!result.length) return [];
+  return result[0].values.map(row => {
+    const [id, name, sourcePath, playbackPath, extracted, managed, createdAt] = row;
+    return {
+      id,
+      name,
+      sourcePath,
+      path: playbackPath,
+      extractedFromVideo: Boolean(extracted),
+      managedFile: Boolean(managed),
+      createdAt,
+      available: fs.existsSync(playbackPath)
+    };
+  });
+}
+
+// Сохраняет порядок библиотеки после перетаскивания. Ожидает полный список
+// id в новом порядке: частичный список дезертировал бы остальные треки в
+// начало, поэтому он отклоняется.
+async function reorderLibraryTracks(orderedIds) {
+  return serializeSettingsMutation(async () => {
+    if (!settingsDb) throw new Error('База данных библиотеки ещё не готова.');
+    const ids = Array.isArray(orderedIds)
+      ? orderedIds.map(id => String(id || '').trim()).filter(id => id && id.length <= 64)
+      : [];
+    if (!ids.length) throw new Error('Нет треков для изменения порядка.');
+
+    const existingRows = settingsDb.exec('SELECT id FROM library_tracks');
+    const existingIds = (existingRows[0]?.values || []).map(row => String(row[0]));
+    if (ids.length !== existingIds.length || !ids.every(id => existingIds.includes(id))) {
+      throw new Error('Список треков не совпадает с библиотекой.');
+    }
+
+    const previousDatabase = Buffer.from(settingsDb.export());
+    try {
+      ids.forEach((id, index) => {
+        settingsDb.run('UPDATE library_tracks SET position = ? WHERE id = ?', [index, id]);
+      });
+      await writeSettingsDatabase();
+    } catch (error) {
+      settingsDb.close();
+      settingsDb = new settingsSql.Database(new Uint8Array(previousDatabase));
+      throw error;
+    }
+    return { ok: true, order: ids };
+  });
+}
+
+function isPathInside(parentDirectory, candidatePath) {
+  const root = path.resolve(parentDirectory);
+  const candidate = path.resolve(candidatePath);
+  const relative = path.relative(root, candidate);
+  return Boolean(relative) && !relative.startsWith('..') && !path.isAbsolute(relative);
+}
+
+async function safeRemoveManagedLibraryFile(filePath) {
+  const managedDirectory = getLibraryAudioDirectory();
+  if (!isPathInside(managedDirectory, filePath)) {
+    console.warn('Refusing to delete a library file outside Hjvfy Discord Audio Bot managed storage:', filePath);
+    return false;
+  }
+  await fs.promises.rm(filePath, { force: true });
+  return true;
+}
+
+async function removeLibraryTrack(trackId) {
+  return serializeSettingsMutation(async () => {
+  if (!settingsDb) throw new Error('База данных библиотеки ещё не готова.');
+  const cleanId = String(trackId || '').trim();
+  if (!cleanId || cleanId.length > 64) throw new Error('Некорректный идентификатор трека.');
+
+  const query = settingsDb.prepare(`
+    SELECT playback_path, managed_file FROM library_tracks WHERE id = ? LIMIT 1
+  `);
+  let record = null;
+  try {
+    query.bind([cleanId]);
+    if (query.step()) {
+      const row = query.getAsObject();
+      record = { path: String(row.playback_path), managedFile: Boolean(row.managed_file) };
+    }
+  } finally {
+    query.free();
+  }
+  if (!record) return { ok: false, removed: false, message: 'Трек уже отсутствует в библиотеке.' };
+
+  const previousDatabase = Buffer.from(settingsDb.export());
+  try {
+    settingsDb.run('DELETE FROM library_tracks WHERE id = ?', [cleanId]);
+    await writeSettingsDatabase();
+  } catch (error) {
+    settingsDb.close();
+    settingsDb = new settingsSql.Database(new Uint8Array(previousDatabase));
+    throw error;
+  }
+
+  // Original audio and video files are never deleted. Only extracted FLAC files
+  // created and owned by Hjvfy Discord Audio Bot are eligible for cleanup.
+  if (record.managedFile) {
+    try { await safeRemoveManagedLibraryFile(record.path); }
+    catch (error) { console.warn('Could not delete extracted library audio:', error); }
+  }
+  return { ok: true, removed: true };
+  });
+}
+
+function loadUiLanguage() {
+  if (!settingsDb) throw new Error('База настроек не готова.');
+  const statement = settingsDb.prepare('SELECT value FROM app_preferences WHERE key = ? LIMIT 1');
+  try {
+    statement.bind(['language']);
+    if (!statement.step()) return 'ru';
+    const value = String(statement.getAsObject().value || '').toLowerCase();
+    return value === 'en' ? 'en' : 'ru';
+  } finally {
+    statement.free();
+  }
+}
+
+async function saveUiLanguage(language) {
+  const normalized = String(language || '').toLowerCase();
+  if (!['ru', 'en'].includes(normalized)) throw new Error('Поддерживаются только русский и английский языки.');
+
+  return serializeSettingsMutation(async () => {
+    if (!settingsDb) throw new Error('База настроек не готова.');
+    const previousDatabase = Buffer.from(settingsDb.export());
+    settingsDb.run(`
+      INSERT INTO app_preferences (key, value, updated_at)
+      VALUES ('language', ?, ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+    `, [normalized, new Date().toISOString()]);
+    try {
+      await writeSettingsDatabase();
+      return normalized;
+    } catch (error) {
+      settingsDb.close();
+      settingsDb = new settingsSql.Database(new Uint8Array(previousDatabase));
+      throw new Error(`Не удалось сохранить язык интерфейса: ${error.message}`);
+    }
+  });
+}
+
+function selectDiscordProfile(database = settingsDb) {
+  if (!database) throw new Error('База настроек не готова.');
+  const rows = database.exec(
+    'SELECT token_ciphertext, guild_id, voice_channel_id FROM discord_profile WHERE id = 1'
+  );
+  if (!rows.length || !rows[0].values.length) return null;
+  const [tokenCiphertext, guildId, channelId] = rows[0].values[0];
+  let guildName = '';
+  let channelName = '';
+  let botTag = '';
+  try {
+    // A backup database may still have the v3 table without display names.
+    const labels = database.exec('SELECT guild_name, channel_name, bot_tag FROM discord_profile WHERE id = 1');
+    if (labels?.[0]?.values?.[0]) [guildName, channelName, botTag] = labels[0].values[0];
+  } catch {}
+  return { tokenCiphertext, guildId, channelId, guildName, channelName, botTag };
+}
+
+async function saveDiscordProfile({
+  token,
+  guildId,
+  channelId,
+  guildName = '',
+  channelName = '',
+  botTag = ''
+}) {
+  return serializeSettingsMutation(async () => {
+  const cleanToken = String(token || '').trim();
+  const cleanGuildId = String(guildId || '').trim();
+  const cleanChannelId = String(channelId || '').trim();
+  // Обязателен только токен: после успешной загрузки серверов профиль пишется
+  // без сервера и канала — ID в базу не попадают вовсе.
+  if (!cleanToken) {
+    throw discordConnectError('profileEmptyData', 'Нельзя сохранить пустые данные подключения.');
+  }
+  const cleanGuildName = String(guildName || '').trim().slice(0, 200);
+  const cleanChannelName = String(channelName || '').trim().slice(0, 200);
+  const cleanBotTag = String(botTag || '').trim().slice(0, 200);
+
+  const encryptionAvailable = await safeStorage.isAsyncEncryptionAvailable();
+  if (!encryptionAvailable) {
+    throw discordConnectError('secureStorageSaveUnavailable', 'Windows не предоставила безопасное хранилище. Токен не сохранён; открытым текстом он не записывается.');
+  }
+
+  const encryptedToken = await safeStorage.encryptStringAsync(cleanToken);
+  const previousDatabase = Buffer.from(settingsDb.export());
+  settingsDb.run(`
+    INSERT INTO discord_profile (
+      id, token_ciphertext, guild_id, voice_channel_id, guild_name, channel_name, bot_tag, updated_at
+    )
+    VALUES (1, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      token_ciphertext = excluded.token_ciphertext,
+      guild_id = excluded.guild_id,
+      voice_channel_id = excluded.voice_channel_id,
+      guild_name = excluded.guild_name,
+      channel_name = excluded.channel_name,
+      bot_tag = excluded.bot_tag,
+      updated_at = excluded.updated_at
+  `, [
+    encryptedToken.toString('base64'),
+    cleanGuildId,
+    cleanChannelId,
+    cleanGuildName,
+    cleanChannelName,
+    cleanBotTag,
+    new Date().toISOString()
+  ]);
+
+  try {
+    await writeSettingsDatabase();
+  } catch (error) {
+    settingsDb.close();
+    settingsDb = new settingsSql.Database(new Uint8Array(previousDatabase));
+    throw discordConnectError(
+      'secureProfileSaveFailed',
+      `Не удалось безопасно сохранить параметры. Предыдущая запись сохранена: ${error.message}`,
+      { error: error.message }
+    );
+  }
+  });
+}
+
+async function loadDiscordProfile() {
+  let profile = selectDiscordProfile();
+  if (!profile) return { ok: true, found: false };
+
+  const encryptionAvailable = await safeStorage.isAsyncEncryptionAvailable();
+  if (!encryptionAvailable) {
+    return {
+      ok: false,
+      found: true,
+      guildId: profile.guildId,
+      channelId: profile.channelId,
+      message: 'Windows пока не предоставила доступ к безопасному хранилищу. Сохранённые данные не изменены.'
+    };
+  }
+
+  const encryptedToken = Buffer.from(profile.tokenCiphertext, 'base64');
+  let decrypted;
+  let needsReEncrypt = false;
+  try {
+    decrypted = await safeStorage.decryptStringAsync(encryptedToken);
+    if (decrypted?.shouldReEncrypt) {
+      // Electron requests a second decrypt operation after key rotation. Save
+      // the resulting plaintext again so SQLite receives fresh ciphertext.
+      needsReEncrypt = true;
+      decrypted = await safeStorage.decryptStringAsync(encryptedToken);
+    }
+    if (typeof decrypted?.result !== 'string' || !decrypted.result) {
+      throw discordConnectError('tokenDecryptFailed', 'Windows не вернула расшифрованный токен.');
+    }
+  } catch (primaryError) {
+    if (/temporarily unavailable/i.test(String(primaryError?.message || primaryError))) {
+      throw discordConnectError('secureStorageTemporarilyUnavailable', 'Безопасное хранилище Windows временно недоступно. Повторите запуск позже; база не изменена.');
+    }
+    const backupPath = `${settingsDbPath}.bak`;
+    if (!fs.existsSync(backupPath)) {
+      throw discordConnectError('backupDatabaseMissing', 'Резервная копия базы настроек отсутствует.');
+    }
+
+    let backupDatabase = null;
+    try {
+      const backupBytes = await fs.promises.readFile(backupPath);
+      backupDatabase = new settingsSql.Database(new Uint8Array(backupBytes));
+      if (!databaseIntegrityCheck(backupDatabase)) {
+        throw discordConnectError('backupIntegrityFailed', 'Резервная SQLite-база не прошла проверку целостности.');
+      }
+      const backupProfile = selectDiscordProfile(backupDatabase);
+      if (!backupProfile) {
+        throw discordConnectError('backupProfileMissing', 'В резервной базе нет сохранённого Discord-профиля.');
+      }
+
+      const backupCiphertext = Buffer.from(backupProfile.tokenCiphertext, 'base64');
+      let backupDecrypted = await safeStorage.decryptStringAsync(backupCiphertext);
+      if (backupDecrypted?.shouldReEncrypt) {
+        backupDecrypted = await safeStorage.decryptStringAsync(backupCiphertext);
+      }
+      if (typeof backupDecrypted?.result !== 'string' || !backupDecrypted.result) {
+        throw discordConnectError('backupTokenDecryptFailed', 'Резервный токен также не удалось расшифровать.');
+      }
+
+      // Restore only the Discord row. Replacing the complete database with an
+      // older backup could roll back newer library imports or deletions.
+      const refreshedCiphertext = await safeStorage.encryptStringAsync(backupDecrypted.result);
+      await serializeSettingsMutation(async () => {
+        const previousDatabase = Buffer.from(settingsDb.export());
+        settingsDb.run(`
+          INSERT INTO discord_profile (
+            id, token_ciphertext, guild_id, voice_channel_id, guild_name, channel_name, bot_tag, updated_at
+          )
+          VALUES (1, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(id) DO UPDATE SET
+            token_ciphertext = excluded.token_ciphertext,
+            guild_id = excluded.guild_id,
+            voice_channel_id = excluded.voice_channel_id,
+            guild_name = excluded.guild_name,
+            channel_name = excluded.channel_name,
+            bot_tag = excluded.bot_tag,
+            updated_at = excluded.updated_at
+        `, [
+          refreshedCiphertext.toString('base64'),
+          backupProfile.guildId,
+          backupProfile.channelId,
+          backupProfile.guildName,
+          backupProfile.channelName,
+          backupProfile.botTag,
+          new Date().toISOString()
+        ]);
+        try {
+          await writeSettingsDatabase();
+        } catch (restoreError) {
+          settingsDb.close();
+          settingsDb = new settingsSql.Database(new Uint8Array(previousDatabase));
+          throw restoreError;
+        }
+      });
+      profile = backupProfile;
+      decrypted = { result: backupDecrypted.result, shouldReEncrypt: false };
+      console.warn('Discord profile was recovered from the encrypted SQLite backup without rolling back library data.');
+    } catch (backupError) {
+      throw discordConnectError(
+      'savedTokenReadFailed',
+      describeTokenReadFailure(primaryError.message, backupError.message),
+      { primary: primaryError.message, backup: backupError.message }
+    );
+    } finally {
+      if (backupDatabase) backupDatabase.close();
+    }
+  }
+
+  if (needsReEncrypt || decrypted.shouldReEncrypt) {
+    try {
+      await saveDiscordProfile({
+        token: decrypted.result,
+        guildId: profile.guildId,
+        channelId: profile.channelId,
+        guildName: profile.guildName,
+        channelName: profile.channelName,
+        botTag: profile.botTag
+      });
+    } catch (error) {
+      console.warn('Could not re-encrypt the saved Discord token after key rotation:', error);
+    }
+  }
+
+  return {
+    ok: true,
+    found: true,
+    token: decrypted.result,
+    guildId: profile.guildId,
+    channelId: profile.channelId,
+    guildName: profile.guildName,
+    channelName: profile.channelName,
+    botTag: profile.botTag
+  };
+}
+module.exports = {
+  setShutdownGuard,
+  SETTINGS_SCHEMA_VERSION,
+  settingsDatabasePaths,
+  initializeSettingsDatabase,
+  migrateManagedLibraryFiles,
+  getSettingsDatabase: () => settingsDb,
+  getSettingsDatabasePath: () => settingsDbPath,
+  closeSettingsDatabase: () => {
+    if (settingsDb) {
+      try { settingsDb.close(); } catch {}
+      settingsDb = null;
+    }
+  },
+  serializeSettingsMutation,
+  // Очередь мутаций нужна main-процессу при завершении: коммит базы не должен
+  // прерываться сетевым таймаутом.
+  getSettingsMutationQueue: () => settingsMutationQueue,
+  writeSettingsDatabase,
+  replaceFileAtomically,
+  isPathInside,
+  getLibraryAudioDirectory: getLibraryAudioDirectory,
+  resetLibraryAudioDirectory: () => { libraryAudioDirectory = null; },
+  adoptLegacySafeStorageKey,
+  describeTokenReadFailure,
+  selectDiscordProfile,
+  saveDiscordProfile,
+  loadDiscordProfile,
+  loadLibraryTracks,
+  persistImportedLibraryTracks,
+  safeRemoveManagedLibraryFile,
+  removeLibraryTrack,
+  reorderLibraryTracks,
+  loadUiLanguage,
+  saveUiLanguage
+};

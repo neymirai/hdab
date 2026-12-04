@@ -1,0 +1,514 @@
+// Окно и его guard уехали в domains/app-window.js: main-процессу остаётся
+// app, диалоги, IPC и протокол захвата.
+const {
+  app,
+  ipcMain,
+  dialog,
+  protocol
+} = require('electron');
+const path = require('node:path');
+const fs = require('node:fs');
+// discord.js и @discordjs/voice здесь больше не нужны: клиент, голос и
+// конвейер подключения живут в доменах discord-client/discord-voice/
+// discord-connect. Главному процессу остались композиция и IPC.
+
+// Фоновая ошибка не должна показывать диалог «ошибка главного процесса»:
+// обрыв TLS-сокета (ECONNRESET) на соединении уже закрытой сессии или
+// отказ таймера не убивают приложение, а уходят в лог.
+process.on('uncaughtException', error => {
+  console.error('Uncaught exception in the main process:', error && error.stack ? error.stack : error);
+});
+process.on('unhandledRejection', reason => {
+  console.error('Unhandled rejection in the main process:', reason && reason.stack ? reason.stack : reason);
+});
+
+// Очередь мутаций базы живёт в домене настроек: эта обёртка отдаёт её текущее
+// значение, чтобы завершение дождалось незавершённого коммита.
+const settingsMutationPromise = () => settingsDomain.getSettingsMutationQueue();
+
+// Домен настроек и хранилища: база, профиль, язык и треки библиотеки.
+const settingsDomain = require('./domains/settings.js');
+settingsDomain.setShutdownGuard(() => shutdownStarted);
+const {
+  initializeSettingsDatabase,
+  migrateManagedLibraryFiles,
+  getSettingsDatabase,
+  getSettingsDatabasePath,
+  closeSettingsDatabase,
+  serializeSettingsMutation,
+  writeSettingsDatabase,
+  replaceFileAtomically,
+  isPathInside,
+  getLibraryAudioDirectory,
+  adoptLegacySafeStorageKey,
+  describeTokenReadFailure,
+  selectDiscordProfile,
+  loadDiscordProfile,
+  loadLibraryTracks,
+  persistImportedLibraryTracks,
+  safeRemoveManagedLibraryFile,
+  removeLibraryTrack,
+  reorderLibraryTracks,
+  loadUiLanguage,
+  saveUiLanguage,
+  SETTINGS_SCHEMA_VERSION
+} = settingsDomain;
+
+const audioDomain = require('./domains/audio-capture.js');
+const {
+  setMainWindow: setAudioMainWindow,
+  setPcmSink,
+  setPlayerHooks,
+  createCaptureManager,
+  startBrowserAudioCapture,
+  stopBrowserAudioCapture,
+  setBrowserAudioVolume,
+  clearAllBrowserAudioBindings,
+  handleLocalAudioPlaying,
+  startIdleWatchdog,
+  stopIdleWatchdog,
+  scheduleAudioIdleCheck,
+  resetLocalAudioState: resetAudioState,
+  isRegisteredAudioSource,
+  attachLocalCaptureAfterLoad: attachLocalAudioCapture,
+  ensureLocalAudioCapture,
+  stopLocalPlayback,
+  noteAudioActivity
+} = audioDomain;
+
+// Домен окна: BrowserWindow, guard вебви и статусный слой Discord.
+const appWindowDomain = require('./domains/app-window.js');
+const {
+  createWindow,
+  sendDiscordStatus,
+  resetDiscordState,
+  publishDiscordState,
+  getDiscordState,
+  getWindow,
+  isTrustedWindowSender
+} = appWindowDomain;
+
+// Домен медиа-импорта: FFmpeg и файлы библиотеки.
+const mediaImportDomain = require('./domains/media-import.js');
+const {
+  AUDIO_IMPORT_EXTENSIONS,
+  importAndPersistMediaPaths,
+  // Окно нужно домену для прогресса импорта: имя алиастся, чтобы не путать
+  // с таким же сеттером аудио-домена.
+  setMainWindow: setMediaMainWindow,
+  stopActiveFfmpegProcesses
+} = mediaImportDomain;
+mediaImportDomain.setShutdownGuard(() => shutdownStarted);
+
+// Домен Discord-голоса: PCM-сток, плеерные хуки и разбор сессии.
+const voiceDomain = require('./domains/discord-voice.js');
+const {
+  setStatusHooks: setVoiceStatusHooks,
+  setIdleHooks: setVoiceIdleHooks,
+  onPcmFrame,
+  disconnectDiscord,
+  pausePlayer,
+  resumePlayer
+} = voiceDomain;
+// Статусы публикует домен окна; хук простоя — из аудио-домена.
+setVoiceStatusHooks({ publishDiscordState, resetDiscordState });
+setVoiceIdleHooks({ getIdleState: () => audioDomain.getIdleState() });
+
+// Домен Discord-клиента: загрузка списка серверов для панели настроек и
+// очередь операций, в которую эта загрузка встаёт.
+const discordClientDomain = require('./domains/discord-client.js');
+const {
+  discoverDiscordGuilds,
+  queueDiscordOperation
+} = discordClientDomain;
+
+// Домен подключения к Discord: токен → сервер → права → голос → профиль.
+// Guard источника и проверка завершения остаются в IPC-слое main.js.
+const discordConnectDomain = require('./domains/discord-connect.js');
+const { connectDiscord } = discordConnectDomain;
+// Статусы публикует домен окна; признак завершения живёт здесь.
+discordConnectDomain.setStatusLayer({ publishDiscordState, resetDiscordState, getDiscordState });
+discordConnectDomain.setShutdownGuard(() => shutdownStarted);
+
+// Домен загрузки видео: yt-dlp скачивает в папку Загрузок, прогресс уходит
+// в окно. Окно и guard завершения передаются так же, как медиа-домену.
+const mediaDownloadDomain = require('./domains/media-download.js');
+const { downloadVideo } = mediaDownloadDomain;
+mediaDownloadDomain.setShutdownGuard(() => shutdownStarted);
+
+// Домен обновлений внешних компонентов: yt-dlp и FFmpeg живут в профиле
+// пользователя, а встроенные копии остаются резервом при недоступной сети.
+const componentUpdatesDomain = require('./domains/component-updates.js');
+componentUpdatesDomain.setShutdownGuard(() => shutdownStarted);
+
+let shutdownStarted = false;
+let shutdownComplete = false;
+// The capture renderer uses a dedicated secure origin so Chromium permission
+// checks can identify it even when Electron supplies a null WebContents.
+// URL страницы захвата живёт в аудио-домене: главному процессу остаются
+// схема и хост для проверки разрешений.
+const { CAPTURE_SCHEME, CAPTURE_HOST } = require('./constants.js');
+protocol.registerSchemesAsPrivileged([{
+  scheme: CAPTURE_SCHEME,
+  privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true }
+}]);
+
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+const hasSingleInstanceLock = app.requestSingleInstanceLock();
+if (!hasSingleInstanceLock) app.quit();
+app.whenReady().then(async () => {
+  if (!hasSingleInstanceLock) return;
+  try {
+    // Serve the hidden capture page from a unique secure origin. Electron's
+    // permission-check callback may provide a null WebContents; the dedicated
+    // origin lets us safely identify the capture renderer in that case.
+    protocol.handle(CAPTURE_SCHEME, request => {
+      let requestedUrl;
+      try { requestedUrl = new URL(request.url); } catch {
+        return new Response('Bad request', { status: 400 });
+      }
+      if (requestedUrl.hostname !== CAPTURE_HOST) {
+        return new Response('Not found', { status: 404 });
+      }
+
+      // The hidden page loads its AudioWorklet as a relative module URL. Both
+      // resources must be served by this custom protocol; serving only the HTML
+      // makes audioWorklet.addModule() fail during application initialization.
+      const captureAssets = {
+        '/capture.html': {
+          file: 'capture.html',
+          contentType: 'text/html; charset=utf-8'
+        },
+        '/pcm-stream.worklet.js': {
+          file: 'pcm-stream.worklet.js',
+          contentType: 'text/javascript; charset=utf-8'
+        }
+      };
+      const asset = captureAssets[requestedUrl.pathname];
+      if (!asset || !['GET', 'HEAD'].includes(request.method)) {
+        return new Response('Not found', { status: 404 });
+      }
+
+      try {
+        const body = fs.readFileSync(path.join(__dirname, 'audio', asset.file));
+        return new Response(request.method === 'HEAD' ? null : body, {
+          status: 200,
+          headers: {
+            'Content-Type': asset.contentType,
+            'Cache-Control': 'no-store',
+            'X-Content-Type-Options': 'nosniff',
+            'Cross-Origin-Resource-Policy': 'same-origin',
+            ...(asset.file === 'capture.html'
+              ? { 'Permissions-Policy': 'display-capture=(self)' }
+              : {})
+          }
+        });
+      } catch (error) {
+        console.error(`Unable to serve the audio capture asset ${asset.file}:`, error);
+        return new Response('Capture asset unavailable', { status: 500 });
+      }
+    });
+
+    const isTrustedCaptureRenderer = contents => {
+      if (!contents || contents.isDestroyed()) return false;
+      if (audioDomain.getCaptureManager()?.captureWindow?.webContents === contents) return true;
+      try {
+        const currentUrl = new URL(contents.getURL());
+        return currentUrl.protocol === `${CAPTURE_SCHEME}:` &&
+          currentUrl.hostname === CAPTURE_HOST &&
+          currentUrl.pathname === '/capture.html';
+      } catch {
+        return false;
+      }
+    };
+
+    // Electron 45 reports chromeMediaSource:'tab' permission requests against
+    // the WebContents being captured (index.html / the active webview), not
+    // against the hidden capture renderer. Authorize only WebContents that the
+    // AudioCaptureManager has explicitly registered as current audio sources.
+    const isAudioOnlyCaptureRequest = details => {
+      const mediaTypes = Array.isArray(details?.mediaTypes) ? details.mediaTypes : [];
+      const mediaType = details?.mediaType;
+      // Reject any request that asks for video. On older Chromium builds the
+      // media type may be omitted; that fallback remains constrained to the
+      // exact, currently registered source WebContents below.
+      if (mediaTypes.includes('video') || mediaType === 'video') return false;
+      if (mediaTypes.length && !mediaTypes.includes('audio')) return false;
+      if (mediaType && !['audio', 'unknown'].includes(mediaType)) return false;
+      return true;
+    };
+
+    const mayCaptureAudio = (contents, permission, details = {}) => {
+      if (permission !== 'display-capture' || !isAudioOnlyCaptureRequest(details)) return false;
+      return isTrustedCaptureRenderer(contents) || isRegisteredAudioSource(contents);
+    };
+
+    // Only the hidden capture renderer and the exact source WebContents it is
+    // currently capturing may use tab-audio capture. Remote pages cannot
+    // request camera/microphone or capture arbitrary windows/screens.
+    const { session } = require('electron');
+    session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details = {}) => {
+      const allowed = mayCaptureAudio(contents, permission, details);
+      if (permission === 'display-capture' || permission === 'media') {
+        let url = details.requestingUrl || 'unknown';
+        try { url = contents?.getURL?.() || url; } catch {}
+        const mediaTypes = Array.isArray(details.mediaTypes) ? details.mediaTypes.join(',') : 'unspecified';
+        console.info(
+          `[permissions] ${allowed ? 'granted' : 'denied'} request ${permission} from ${url}; ` +
+          `webContents=${contents?.id ?? 'null'}; type=${contents?.getType?.() ?? 'unknown'}; mediaTypes=${mediaTypes}; ` +
+          `registeredAudioSource=${isRegisteredAudioSource(contents)}`
+        );
+      }
+      callback(allowed);
+    });
+    session.defaultSession.setPermissionCheckHandler((contents, permission, requestingOrigin, details = {}) => {
+      const allowed = mayCaptureAudio(contents, permission, details);
+      if (permission === 'display-capture' || permission === 'media') {
+        console.info(
+          `[permissions] ${allowed ? 'granted' : 'denied'} check ${permission} from ${requestingOrigin || 'unknown'}; ` +
+          `webContents=${contents?.id ?? 'null'}; mediaType=${details.mediaType || 'unspecified'}; ` +
+          `registeredAudioSource=${isRegisteredAudioSource(contents)}`
+        );
+      }
+      return allowed;
+    });
+
+    adoptLegacySafeStorageKey();
+    await initializeSettingsDatabase();
+    // Инъекции аудио-домена: PCM-кадры идут в домен голоса, пауза плеера —
+    // в аудиоплеер @discordjs/voice.
+    setPcmSink(onPcmFrame);
+    setPlayerHooks({ suspend: pausePlayer, resume: resumePlayer });
+    const captureManager = createCaptureManager(onPcmFrame);
+    // Интерфейс должен открываться, даже если звуковой движок не поднялся:
+    // без этого сбой AudioWorklet закрывал всё приложение.
+    await captureManager.waitUntilReady().catch(error => {
+      console.error('Audio capture is not ready; continuing without it:', error);
+    });
+    createWindow();
+    // Прогресс загрузки видео уходит в окно: домен получает его ссылку.
+    mediaDownloadDomain.setMainWindow(getWindow());
+    // Обновления компонентов не блокируют запуск: сеть проверяется по таймеру.
+    componentUpdatesDomain.setMainWindow(getWindow());
+    componentUpdatesDomain.initialize();
+  } catch (error) {
+    dialog.showErrorBox(
+      'Hjvfy Discord Audio Bot — ошибка запуска',
+      `Не удалось инициализировать приложение.\n\n${error.message}\n\nСуществующие файлы базы настроек не были удалены.`
+    );
+    app.quit();
+  }
+});
+
+app.on('before-quit', event => {
+  if (shutdownComplete) return;
+  event.preventDefault();
+  if (shutdownStarted) return;
+  shutdownStarted = true;
+
+  const ffmpegCleanup = stopActiveFfmpegProcesses();
+  const componentUpdatesCleanup = componentUpdatesDomain.abortActiveOperations();
+  resetAudioState();
+
+  let shutdownTimer = null;
+  const discordCleanup = Promise.race([
+    disconnectDiscord(),
+    new Promise(resolve => { shutdownTimer = setTimeout(resolve, 3_000); })
+  ]).finally(() => clearTimeout(shutdownTimer));
+  // The network deadline must never interrupt a database commit.
+  Promise.allSettled([settingsMutationPromise(), ffmpegCleanup, discordCleanup, componentUpdatesCleanup]).finally(() => {
+    shutdownComplete = true;
+    app.quit();
+  });
+});
+
+ipcMain.on('local-audio:playing', (event, playing) => {
+  if (!isTrustedWindowSender(event)) return;
+  handleLocalAudioPlaying(playing);
+});
+
+ipcMain.handle('files:pick', async event => {
+  if (!isTrustedWindowSender(event)) {
+    throw new Error('Недопустимый источник запроса импорта файлов.');
+  }
+  const result = await dialog.showOpenDialog(getWindow(), {
+    title: 'Добавить аудио и видеофайлы',
+    properties: ['openFile', 'multiSelections'],
+    filters: [{ name: 'Медиафайлы с аудио', extensions: AUDIO_IMPORT_EXTENSIONS }]
+  });
+  if (result.canceled) return { files: [], errors: [] };
+  return importAndPersistMediaPaths(result.filePaths);
+});
+
+ipcMain.handle('files:import-dropped', async (event, filePaths) => {
+  if (!isTrustedWindowSender(event)) {
+    throw new Error('Недопустимый источник запроса импорта файлов.');
+  }
+  if (!Array.isArray(filePaths)) {
+    return { files: [], errors: ['Не удалось прочитать перетаскиваемые файлы.'] };
+  }
+  return importAndPersistMediaPaths(filePaths);
+});
+ipcMain.handle('library:load', async event => {
+  if (!isTrustedWindowSender(event)) {
+    throw new Error('Недопустимый источник запроса библиотеки.');
+  }
+  return { ok: true, tracks: loadLibraryTracks() };
+});
+
+ipcMain.handle('library:remove', async (event, trackId) => {
+  if (!isTrustedWindowSender(event)) {
+    throw new Error('Недопустимый источник удаления трека.');
+  }
+  return removeLibraryTrack(trackId);
+});
+
+ipcMain.handle('library:reorder', async (event, orderedIds) => {
+  if (!isTrustedWindowSender(event)) {
+    throw new Error('Недопустимый источник запроса изменения порядка треков.');
+  }
+  return reorderLibraryTracks(orderedIds);
+});
+
+ipcMain.handle('audio-capture:start-browser', async (event, webContentsId, gain) => {
+  if (!isTrustedWindowSender(event)) {
+    throw new Error('Недопустимый источник запроса захвата браузера.');
+  }
+  try {
+    await startBrowserAudioCapture(webContentsId, gain);
+    return { ok: true, message: 'Постоянная передача звука браузера подключена.' };
+  } catch (error) {
+    // Keep the capture intent enabled. The domain owns retries, so the renderer
+    // does not race it with a second retry loop.
+    console.warn('Initial browser audio capture failed; retrying automatically:', error.message || error);
+    audioDomain.scheduleBrowserAudioReconnectByContents(webContentsId, 'initial-capture-failed');
+    return { ok: false, retrying: true, message: 'Захват браузера восстанавливается автоматически.' };
+  }
+});
+
+// Вызывается при закрытии вкладки. Останавливает только источники, ранее
+// зарегистрированные как браузерные; локальный плеер этим вызовом не затрагивается.
+ipcMain.handle('audio-capture:stop-browser', async (event, webContentsId) => {
+  if (!isTrustedWindowSender(event)) {
+    throw new Error('Недопустимый источник запроса остановки захвата браузера.');
+  }
+  return stopBrowserAudioCapture(webContentsId);
+});
+
+ipcMain.handle('audio-capture:set-browser-volume', async (event, value) => {
+  if (!isTrustedWindowSender(event)) {
+    throw new Error('Недопустимый источник запроса громкости.');
+  }
+  return setBrowserAudioVolume(value);
+});
+
+ipcMain.handle('app-language:load', async event => {
+  if (!isTrustedWindowSender(event)) {
+    throw new Error('Недопустимый источник запроса языка интерфейса.');
+  }
+  return { language: loadUiLanguage() };
+});
+
+ipcMain.handle('app-language:save', async (event, language) => {
+  if (!isTrustedWindowSender(event)) {
+    throw new Error('Недопустимый источник сохранения языка интерфейса.');
+  }
+  return { language: await saveUiLanguage(language) };
+});
+
+ipcMain.handle('discord:settings:load', async event => {
+  if (!isTrustedWindowSender(event)) {
+    throw new Error('Недопустимый источник запроса настроек Discord.');
+  }
+  try {
+    const profile = await loadDiscordProfile();
+    // Never send the decrypted bot token to the renderer. It stays in the main
+    // process and is used there when the token field is left empty.
+    return {
+      ok: profile.ok,
+      found: profile.found,
+      hasToken: Boolean(profile.token),
+      guildId: profile.guildId || '',
+      channelId: profile.channelId || '',
+      guildName: profile.guildName || '',
+      channelName: profile.channelName || '',
+      botTag: profile.botTag || '',
+      message: profile.message
+    };
+  } catch (error) {
+    const profile = selectDiscordProfile();
+    return {
+      ok: false,
+      code: error.code || '',
+      found: Boolean(profile),
+      guildId: profile?.guildId || '',
+      channelId: profile?.channelId || '',
+      guildName: profile?.guildName || '',
+      channelName: profile?.channelName || '',
+      botTag: profile?.botTag || '',
+      message: error.message
+    };
+  }
+});
+
+ipcMain.handle('discord:discover', async (event, details = {}) => {
+  if (!isTrustedWindowSender(event)) {
+    throw new Error('Недопустимый источник запроса списка серверов Discord.');
+  }
+  if (shutdownStarted) {
+    return { ok: false, code: 'applicationClosing', message: 'Приложение закрывается.' };
+  }
+  return queueDiscordOperation(async () => {
+    try {
+      return await discoverDiscordGuilds(details);
+    } catch (error) {
+      return {
+        ok: false,
+        code: error.code || 'discordDiscoveryFailed',
+        message: error.message || String(error)
+      };
+    }
+  });
+});
+
+ipcMain.handle('ytdlp:download', async (event, url) => {
+  if (!isTrustedWindowSender(event)) {
+    throw new Error('Недопустимый источник запроса загрузки видео.');
+  }
+  if (shutdownStarted) {
+    return { ok: false, code: 'applicationClosing', message: 'Приложение закрывается.' };
+  }
+  return downloadVideo(url);
+});
+
+ipcMain.handle('updates:state', async event => {
+  if (!isTrustedWindowSender(event)) {
+    throw new Error('Недопустимый источник запроса состояния обновлений.');
+  }
+  return componentUpdatesDomain.getState();
+});
+
+ipcMain.handle('updates:check', async event => {
+  if (!isTrustedWindowSender(event)) {
+    throw new Error('Недопустимый источник запроса проверки обновлений.');
+  }
+  return componentUpdatesDomain.checkAll();
+});
+
+ipcMain.handle('discord:connect', async (event, details = {}) => {
+  if (!isTrustedWindowSender(event)) {
+    throw new Error('Недопустимый источник запроса подключения Discord.');
+  }
+  if (shutdownStarted) {
+    return { ok: false, cancelled: false, saved: false, code: 'applicationClosing', message: 'Приложение закрывается.' };
+  }
+  return connectDiscord(details);
+});
+
+ipcMain.handle('discord:disconnect', async event => {
+  if (!isTrustedWindowSender(event)) {
+    throw new Error('Недопустимый источник запроса отключения Discord.');
+  }
+  await disconnectDiscord();
+  return { ok: true };
+});

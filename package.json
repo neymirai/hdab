@@ -1,0 +1,66 @@
+{
+  "name": "hdab",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A Windows desktop audio library and browser-to-Discord mixer.",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "pretest": "npm run check",
+    "test": "node scripts/run-tests.cjs",
+    "dist": "electron-builder --win nsis",
+    "check": "node --check src/main.js && node --check src/preload.js && node --check src/renderer.js && node --check src/i18n.js && node --check src/audio/capture-preload.js && node --check src/audio/pcm-stream.worklet.js && node --check scripts/prepare-opus-electron.js && node --check src/domains/media-download.js && node --check src/domains/media-import.js && node --check src/domains/component-updates.js",
+    "rebuild:opus": "node scripts/prepare-opus-electron.js",
+    "postinstall": "node scripts/prepare-opus-electron.js"
+  },
+  "devDependencies": {
+    "7zip-bin": "5.2.0",
+    "electron": "45.5.0",
+    "electron-builder": "26.0.12"
+  },
+  "dependencies": {
+    "@discordjs/opus": "0.11.0",
+    "@discordjs/voice": "0.19.2",
+    "discord.js": "14.28.1",
+    "prism-media": "1.3.5",
+    "sql.js": "1.17.0",
+    "ws": "8.23.1"
+  },
+  "build": {
+    "appId": "dev.hdab.desktop",
+    "productName": "Hjvfy Discord Audio Bot",
+    "win": {
+      "target": "nsis"
+    },
+    "files": [
+      "src/**/*",
+      "package.json",
+      "README.md",
+      "docs/THIRD-PARTY-NOTICES.md",
+      "node_modules/**/*",
+      "scripts/prepare-opus-electron.js"
+    ],
+    "extraResources": [
+      {
+        "from": "node_modules/7zip-bin/win/x64/7za.exe",
+        "to": "bin/7za.exe"
+      }
+    ],
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    },
+    "npmRebuild": false,
+    "asarUnpack": [
+      "node_modules/@discordjs/opus/prebuild/**/*.node"
+    ]
+  },
+  "allowScripts": {
+    "electron@45.5.0": true,
+    "electron-winstaller@5.4.0": true,
+    "@discordjs/opus": false
+  }
+}
