@@ -193,6 +193,12 @@ check(
   navMarkup('browser').includes(browserGlyph),
   'window glyph'
 );
+// «Библиотека» — книга с закладкой, а не прежний список строк.
+check(
+  'the library nav icon is a book with a bookmark',
+  navMarkup('local').includes('M9 18H6a2.5') && navMarkup('local').includes('L9 22'),
+  'book + ribbon'
+);
 // Значок вкладки красится цветом подписи в обоих состояниях, а не серым.
 check(
   'the browser tab icon paints in the text color',
