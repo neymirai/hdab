@@ -249,6 +249,23 @@ node .\scripts\tests\test-main-lifecycle.cjs
 Window creation, local-playback reset on navigation, reload behaviour and shutdown
 ordering (settings mutation queue, capture sources and voice session teardown).
 
+## Main-process events
+
+```powershell
+node .\scripts\tests\test-ipc-events.cjs
+```
+
+The contract suite only proves that a channel has a sender and a listener, not
+what crosses it. This suite runs each emitter for real and pins the payload:
+`files:import-progress` reporting every accepted file, `ytdlp:progress`
+carrying each phase (`started`, `progress` with percent/size/speed/ETA,
+`merging` with the file only, `finished`, `error` with yt-dlp output),
+`updates:status` publishing the app identity and both component states on
+start, and `discord:status` publishing the full session state with patch merge
+and reset semantics. `audio-capture:source-restored` is pinned in the capture
+manager suite. Domains load with a recording window and a mocked Electron, so
+no application data or network is involved.
+
 ## Library file drop
 
 ```powershell

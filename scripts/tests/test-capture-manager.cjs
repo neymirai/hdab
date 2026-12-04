@@ -329,6 +329,23 @@ test('source-ended releases the source and notifies the interface', async () => 
   assert.equal(mainWindow.webContents.sent.filter(entry => entry.channel === 'audio-capture:source-ended').length, 1);
 });
 
+test('a restored source tells the interface it is back', async () => {
+  const h = loadDomain();
+  const mainWindow = h.mainWindow();
+  const { manager, captureWindow } = h.bringUp();
+  const tab = new FakeWebContents(44);
+  h.contentsById.set(44, tab);
+  const started = h.domain.startBrowserAudioCapture(44, 0.5);
+  await flush();
+
+  const request = h.lastAddSourceRequest(captureWindow);
+  h.emitCapture('capture:source-started', captureWindow.webContents, 44, request.requestId);
+  await started;
+
+  const restored = mainWindow.webContents.sent.find(entry => entry.channel === 'audio-capture:source-restored');
+  assert.deepEqual(restored.args, [44], 'the interface learns the capture is back');
+});
+
 test('a renderer crash restarts the window and restores the desired sources', async () => {
   const h = loadDomain();
   const { manager, captureWindow } = h.bringUp();
