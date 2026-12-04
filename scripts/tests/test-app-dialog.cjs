@@ -86,7 +86,7 @@ function harness() {
     openConfirm: () => run("showAppDialog({ message: () => 'Удалить трек?', confirm: true })"),
     // Диалог ввода имени (плейлист): возвращает строку вместо true.
     openPrompt: () => run(
-      "showAppDialog({ titleKey: 'playlistCreateTitle', message: () => 'Подсказка', input: { value: '', placeholderKey: 'playlistNamePlaceholder' } })"
+      "showAppDialog({ titleKey: 'playlistCreateTitle', message: () => 'Подсказка', input: { value: '' } })"
     ),
     pressTab: ({ shiftKey = false } = {}) => {
       let prevented = false;
@@ -186,6 +186,7 @@ test('an input dialog shows the field and focuses it', () => {
   const confirmed = h.openPrompt();
   assert.equal(h.inputField().hidden, false, 'the field appears');
   assert.equal(h.inputBox().value, '', 'the field starts with the given value');
+  assert.equal(h.inputBox().placeholder, '', 'the field has no example text');
   assert.equal(h.focused.at(-1), h.inputBox(), 'typing starts immediately');
   assert.equal(h.confirmButton().textContent, 'dialogOk', 'an input dialog confirms like an alert');
   h.cancelButton().emit('click');

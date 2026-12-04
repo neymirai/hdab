@@ -147,7 +147,8 @@ function renderAppDialog() {
   dialogField.hidden = !withInput;
   if (withInput) {
     dialogInput.value = options.input?.value || '';
-    dialogInput.placeholder = t(options.input?.placeholderKey || 'playlistNamePlaceholder');
+    // Без подсказки: пример в пустом поле читался как уже введённое название.
+    dialogInput.placeholder = '';
   }
 }
 
@@ -198,7 +199,7 @@ function showAppPrompt({ titleKey, value = '' }) {
   return showAppDialog({
     titleKey,
     message: () => t('playlistDialogHint'),
-    input: { value, placeholderKey: 'playlistNamePlaceholder' }
+    input: { value }
   });
 }
 
