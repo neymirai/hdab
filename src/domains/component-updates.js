@@ -754,6 +754,13 @@ async function runComponentCheck(name) {
     error.code = 'applicationClosing';
     throw error;
   }
+  // Флаг отключения обновлений гасит и сетевую проверку: он означает
+  // «обновления компонентов выключены» (тестовый прогон, офлайн-окружение).
+  // Раньше его честно проверял только initialize(), и ручная проверка из
+  // настроек всё равно уходила в сеть.
+  if (process.env.HDAB_DISABLE_COMPONENT_UPDATES === '1') {
+    return getStateSnapshot().components[name];
+  }
 
   busyComponents.add(name);
   cleanupStaleDownloads(name);

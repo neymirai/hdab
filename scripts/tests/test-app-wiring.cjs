@@ -71,32 +71,51 @@ function mockElectron(userData) {
   let readyResolve;
   app.whenReady = () => new Promise(resolve => { readyResolve = resolve; });
 
+  // Настройки мока для тестов обработчиков: диалог выбора файлов и fromId.
+  let openDialogResult = { canceled: true, filePaths: [] };
+  let fromIdResult = null;
+  const listeners = new Map();
+
   return {
     electron: {
       app,
       BrowserWindow,
       ipcMain: {
         handle: (channel, fn) => handlers.set(channel, fn),
-        on() {}, once() {}, removeHandler() {}, removeAllListeners() {}
+        on(channel, fn) {
+          if (!listeners.has(channel)) listeners.set(channel, []);
+          listeners.get(channel).push(fn);
+        },
+        once() {}, removeHandler() {}, removeAllListeners() {}
       },
       // Ошибка запуска показывается диалогом: мок запоминает её, чтобы тест упал
       // сразу с текстом, а не повис на ожидании окна.
-      dialog: { showErrorBox: (...args) => { startupError = args.join(' '); } },
-      webContents: { fromId: () => null },
+      dialog: {
+        showErrorBox: (...args) => { startupError = args.join(' '); },
+        showOpenDialog: async () => openDialogResult
+      },
+      webContents: { fromId: () => fromIdResult },
       protocol: { registerSchemesAsPrivileged() {}, handle() {} },
       session: {
         defaultSession: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} }
       },
       safeStorage: {
-        isEncryptionAvailable: () => false,
-        encryptString: value => Buffer.from(String(value)),
-        decryptString: value => String(value)
+        isEncryptionAvailable: () => true,
+        isAsyncEncryptionAvailable: async () => true,
+        encryptString: value => Buffer.from(`enc:${value}`),
+        decryptString: value => String(value).replace(/^enc:/, ''),
+        encryptStringAsync: async value => `enc:${value}`,
+        decryptStringAsync: async value => String(value).replace(/^enc:/, '')
       }
     },
     handlers,
+    listeners,
     created,
+    delegatedLocalAudio: [],
     getStartupError() { return startupError; },
-    resolveReady() { if (readyResolve) readyResolve(); }
+    resolveReady() { if (readyResolve) readyResolve(); },
+    setOpenDialogResult(result) { openDialogResult = result; },
+    setFromIdResult(contents) { fromIdResult = contents; }
   };
 }
 
@@ -135,14 +154,21 @@ function loadApplication() {
     // Окно захвата не поднимаем: остальной API аудио-домена остаётся настоящим.
     if (String(request).endsWith('domains/audio-capture.js')) {
       return Object.assign({}, loaded, {
-        createCaptureManager: () => ({
-          waitUntilReady: () => Promise.resolve(),
-          get captureWindow() { return null; },
-          addSource: () => Promise.resolve(),
-          stopSource() {}, setGain() {},
-          get sources() { return []; }
-        }),
-        startIdleWatchdog() {}, stopIdleWatchdog() {}
+        // Менеджер обязан встать и в модульный синглтон: настоящий
+        // startBrowserAudioCapture работает через него, а не через возврат.
+        createCaptureManager: () => {
+          const manager = {
+            waitUntilReady: () => Promise.resolve(),
+            get captureWindow() { return null; },
+            addSource: () => Promise.resolve(),
+            stopSource() {}, setGain() {},
+            get sources() { return []; }
+          };
+          loaded.setCaptureManager(manager);
+          return manager;
+        },
+        startIdleWatchdog() {}, stopIdleWatchdog() {},
+        handleLocalAudioPlaying: playing => { mocked.delegatedLocalAudio.push(playing); }
       });
     }
     return loaded;
@@ -221,4 +247,164 @@ test('discord:discover rejects an invalid token through the real domain', async 
   );
   assert.equal(result.ok, false);
   assert.equal(result.code, 'discordTokenInvalid');
+});
+
+// --- Поведение обработчиков: guard, делегация и контракты ответов ---
+test('every invoke handler rejects a foreign sender', async () => {
+  const app = loadApplication();
+  await settleStartup(app);
+  for (const [channel, handler] of app.handlers) {
+    await assert.rejects(
+      handler({ sender: { id: 'not-the-app-window' } }, {}),
+      /Недопустимый источник/,
+      `${channel} must refuse a foreign sender`
+    );
+  }
+});
+
+test('the library reads back empty and refuses a mismatched reorder', async () => {
+  const app = loadApplication();
+  const window = await settleStartup(app);
+
+  assert.deepEqual(await app.handlers.get('library:load')({ sender: window.webContents }), {
+    ok: true,
+    tracks: []
+  });
+  await assert.rejects(
+    app.handlers.get('library:reorder')({ sender: window.webContents }, ['ghost-id']),
+    /не совпадает/
+  );
+});
+
+test('the interface language round-trips through the database', async () => {
+  const app = loadApplication();
+  const window = await settleStartup(app);
+  const save = app.handlers.get('app-language:save');
+  const load = app.handlers.get('app-language:load');
+
+  assert.deepEqual(await save({ sender: window.webContents }, 'en'), { language: 'en' });
+  assert.deepEqual(await load({ sender: window.webContents }), { language: 'en' });
+  await assert.rejects(
+    save({ sender: window.webContents }, 'de'),
+    /поддерживаются только русский и английский/i
+  );
+});
+
+test('discord settings report no saved profile without leaking the token', async () => {
+  const app = loadApplication();
+  const window = await settleStartup(app);
+  const result = await app.handlers.get('discord:settings:load')({ sender: window.webContents });
+  assert.equal(result.ok, true);
+  assert.equal(result.found, false);
+  assert.equal(result.hasToken, false);
+  assert.equal(result.guildId, '');
+  assert.equal('token' in result, false, 'the token never crosses to the renderer');
+});
+
+test('files:pick imports exactly what the dialog returned', async () => {
+  const app = loadApplication();
+  const window = await settleStartup(app);
+  const sourceDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'hdab-pick-'));
+  const filePaths = ['one.mp3', 'two.flac'].map(name => {
+    const filePath = path.join(sourceDirectory, name);
+    fs.writeFileSync(filePath, 'audio');
+    return filePath;
+  });
+  app.setOpenDialogResult({ canceled: false, filePaths });
+
+  const result = await app.handlers.get('files:pick')({ sender: window.webContents });
+  assert.deepEqual(result.errors, []);
+  assert.equal(result.files.length, 2);
+  assert.equal(result.files[0].name, 'one.mp3');
+
+  // Отмена диалога — пустой результат без ошибок.
+  app.setOpenDialogResult({ canceled: true, filePaths: [] });
+  assert.deepEqual(await app.handlers.get('files:pick')({ sender: window.webContents }), { files: [], errors: [] });
+});
+
+test('files:import-dropped validates each path and keeps going', async () => {
+  const app = loadApplication();
+  const window = await settleStartup(app);
+  const sourceDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'hdab-dropped-'));
+  const good = path.join(sourceDirectory, 'good.wav');
+  fs.writeFileSync(good, 'audio');
+
+  const notAnArray = await app.handlers.get('files:import-dropped')({ sender: window.webContents }, 'nope');
+  assert.deepEqual(notAnArray, { files: [], errors: ['Не удалось прочитать перетаскиваемые файлы.'] });
+
+  const mixed = await app.handlers.get('files:import-dropped')(
+    { sender: window.webContents },
+    [good, path.join(sourceDirectory, 'moved-away.mp3'), path.join(sourceDirectory, 'note.txt')]
+  );
+  assert.equal(mixed.files.length, 1, 'the good file still imports');
+  assert.equal(mixed.errors.length, 2, 'each bad path is reported separately');
+  assert.match(mixed.errors.join(' '), /неподдерживаемый формат/);
+  assert.match(mixed.errors.join(' '), /недоступен|перемещен/);
+});
+
+test('browser capture reports recovery for an unknown tab and accepts a known one', async () => {
+  const app = loadApplication();
+  const window = await settleStartup(app);
+
+  const unknown = await app.handlers.get('audio-capture:start-browser')({ sender: window.webContents }, 4242, 1);
+  assert.equal(unknown.ok, false);
+  assert.equal(unknown.retrying, true, 'the domain owns the retry');
+
+  app.setFromIdResult({
+    id: 43,
+    isDestroyed: () => false,
+    isCurrentlyAudible: () => false,
+    on() {}, once() {}, removeListener() {}
+  });
+  const known = await app.handlers.get('audio-capture:start-browser')({ sender: window.webContents }, 43, 0.5);
+  assert.equal(known.ok, true);
+
+  app.setFromIdResult(null);
+  assert.deepEqual(await app.handlers.get('audio-capture:stop-browser')({ sender: window.webContents }, 43), { ok: true });
+  assert.deepEqual(await app.handlers.get('audio-capture:set-browser-volume')({ sender: window.webContents }, 0.7), { ok: true });
+});
+
+test('ytdlp download reports the missing profile component', async () => {
+  const app = loadApplication();
+  const window = await settleStartup(app);
+  await assert.rejects(
+    app.handlers.get('ytdlp:download')({ sender: window.webContents }, 'https://example.com/video.mp4'),
+    /Не найден yt-dlp/
+  );
+});
+
+test('update state and check work without touching the network', async () => {
+  const app = loadApplication();
+  const window = await settleStartup(app);
+
+  const state = await app.handlers.get('updates:state')({ sender: window.webContents });
+  assert.equal(state.app.version, '1.0.0');
+  assert.equal(state.app.packaged, false);
+  assert.deepEqual(Object.keys(state.components), ['ytDlp', 'ffmpeg']);
+
+  // Прогон наборов выставляет HDAB_DISABLE_COMPONENT_UPDATES=1: ручная
+  // проверка не должна уходить в сеть, а отвечать текущим состоянием.
+  const checked = await app.handlers.get('updates:check')({ sender: window.webContents });
+  assert.deepEqual(Object.keys(checked.results), ['ytDlp', 'ffmpeg']);
+  assert.equal(checked.components.ytDlp.source, 'missing');
+});
+
+test('local-audio:playing delegates only from the application window', async () => {
+  const app = loadApplication();
+  const window = await settleStartup(app);
+  const listeners = app.listeners.get('local-audio:playing') || [];
+  assert.equal(listeners.length, 1, 'exactly one listener');
+
+  listeners[0]({ sender: { id: 'foreign' } }, true);
+  assert.deepEqual(app.delegatedLocalAudio, [], 'a foreign sender is ignored silently');
+
+  listeners[0]({ sender: window.webContents }, true);
+  listeners[0]({ sender: window.webContents }, false);
+  assert.deepEqual(app.delegatedLocalAudio, [true, false]);
+});
+
+test('discord:disconnect always resolves ok', async () => {
+  const app = loadApplication();
+  const window = await settleStartup(app);
+  assert.deepEqual(await app.handlers.get('discord:disconnect')({ sender: window.webContents }), { ok: true });
 });

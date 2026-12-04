@@ -132,6 +132,21 @@ missing `require` in the voice domain crashed `discord:connect` with a
 `ReferenceError` while all 20 other suites stayed green. The Discord client is
 stubbed to reject the token immediately, so the check needs no network.
 
+The same harness then drives the remaining handlers as behaviour, not just
+registration: every invoke handler refusing a foreign sender, the library
+reading back empty and refusing a mismatched reorder, the interface language
+round-tripping through the database, `discord:settings:load` reporting no
+profile without ever exposing the token, `files:pick` importing what the
+dialog returned, `files:import-dropped` validating each path separately,
+browser capture reporting recovery for an unknown tab and accepting a known
+one, `ytdlp:download` reporting the missing profile component, update state
+and check answering without the network, and `local-audio:playing` delegating
+to the audio domain only from the application window. The audio-capture mock
+also taught the harness a real lesson: a fake `createCaptureManager` must
+install itself through `setCaptureManager`, because the real
+`startBrowserAudioCapture` reaches the manager through the module singleton,
+not through the return value.
+
 ## Domain contracts
 
 ```powershell
