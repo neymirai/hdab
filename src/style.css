@@ -43,13 +43,7 @@ body {
   color: var(--text);
   font: 13px/1.5 Inter, "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
   letter-spacing: .01em;
-  /* Интерфейс — как нативное приложение: подписи, чипы, подсказки и строки
-     состояния не выделяются. Раньше протягивание курсора или двойной клик
-     оставляли синее выделение текста, которое висело до следующего клика. */
-  user-select: none; -webkit-user-select: none;
 }
-/* Поля ввода остаются выделяемыми: имя плейлиста, ссылка и токен копируются. */
-input, textarea, select { user-select: text; -webkit-user-select: text; }
 button, input { font: inherit; }
 button { color: inherit; border: 0; cursor: pointer; }
 button:focus-visible, input:focus-visible { outline: 2px solid var(--accent-bright); outline-offset: 2px; }

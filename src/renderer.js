@@ -470,9 +470,13 @@ function chipText(text, className) {
 }
 
 function selectPlaylist(playlistId) {
+  const nextId = playlistId && playlists.some(item => item.id === playlistId) ? playlistId : null;
+  // Клик по уже открытому виду — пустое действие: перерисовка чипа удалила бы
+  // выделенный пользователем текст этого же чипа.
+  if (nextId === activePlaylistId) return;
   // Играющий трек остаётся играющим: current пересчитывается по id в новом виде.
   const playingId = current >= 0 ? visibleTracks()[current]?.id : null;
-  activePlaylistId = playlistId && playlists.some(item => item.id === playlistId) ? playlistId : null;
+  activePlaylistId = nextId;
   current = playingId ? visibleTracks().findIndex(track => track.id === playingId) : -1;
   renderPlaylists();
   renderTracks();
@@ -1366,20 +1370,6 @@ document.addEventListener('pointerdown', event => {
 });
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape') closePlaylistMenu();
-});
-
-// Интерфейс — как нативное приложение: его текст не выделяется. Протягивание
-// курсора или двойной клик по подписям иначе оставляют синий фон под текстом,
-// который висит до следующего клика (CSS user-select не убирает выделение,
-// созданное раньше). Выделение снимается в момент появления; поля ввода его
-// сохраняют — текст плейлиста, ссылки и токена копируют.
-document.addEventListener('selectionchange', () => {
-  const selection = window.getSelection && window.getSelection();
-  if (!selection || selection.isCollapsed) return;
-  const node = selection.anchorNode;
-  const host = node && (node.parentElement || node);
-  if (host && typeof host.closest === 'function' && host.closest('input, textarea, [contenteditable]')) return;
-  selection.removeAllRanges();
 });
 
 // Порядок треков меняется перетаскиванием, как у вкладок браузера. Строки
