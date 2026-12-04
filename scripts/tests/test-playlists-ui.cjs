@@ -23,6 +23,18 @@ function playlistBlock() {
   return rendererSource.slice(from, to);
 }
 
+// Восстановление библиотеки живёт ниже блока плейлистов: вырезаем его отдельно,
+// чтобы проверить авто-выбор первой библиотеки при запуске.
+const RESTORE_START = 'async function restoreLibrary(';
+const RESTORE_END = 'async function removeTrackById(';
+
+function restoreBlock() {
+  const from = rendererSource.indexOf(RESTORE_START);
+  const to = rendererSource.indexOf(RESTORE_END, from);
+  assert.ok(from >= 0 && to > from, `Missing restore block boundaries: ${RESTORE_START}`);
+  return rendererSource.slice(from, to);
+}
+
 class FakeElement {
   constructor(tag, id) {
     this.tagName = tag;
@@ -134,6 +146,7 @@ function harness({ playlists = [] } = {}) {
   const alerts = [];
   const renders = [];
   const bridge = {
+    loadPlaylists: async () => ({ ok: true, playlists }),
     createPlaylist: async name => {
       bridgeCalls.createPlaylist.push(name);
       return { id: `pl-${bridgeCalls.createPlaylist.length}`, name, createdAt: 'now', tracks: [], trackCount: 0 };
@@ -186,12 +199,15 @@ function harness({ playlists = [] } = {}) {
     addFilesButton: element('add-files')
   });
   vm.runInContext(playlistBlock(), context);
+  vm.runInContext('toFileUrl = path => "file:///" + path;', context);
+  vm.runInContext(restoreBlock(), context);
   vm.runInContext(`
     globalThis.__api = {
       select: id => selectPlaylist(id),
       create: () => createPlaylistWithPrompt(),
       rename: () => renameActivePlaylist(),
-      remove: id => deletePlaylistById(id)
+      remove: id => deletePlaylistById(id),
+      restore: options => restoreLibrary(options)
     };
   `, context);
   const run = code => vm.runInContext(code, context);
@@ -268,6 +284,47 @@ test('the playlists bar draws one chip per playlist with its track count', () =>
   assert.equal(select.textContent, 'Вечернее2');
   const remove = chips[0].children.find(child => child.dataset.removePlaylist === 'pl-1');
   assert.ok(remove, 'the chip exposes a remove button');
+});
+
+test('playlists without an open one ask to pick one', () => {
+  const h = harness({
+    playlists: [playlistFixture('pl-1', 'Вечернее', [])]
+  });
+  h.renderPlaylists();
+
+  // Чипы видны, значит «Плейлистов нет» — ложь: панель зовёт выбрать чип.
+  assert.equal(h.chips().length, 1);
+  assert.equal(h.libraryTitle().textContent, 'selectPlaylist');
+  assert.equal(h.trackCount().textContent, '0');
+  assert.equal(h.importButton().disabled, true, 'import still needs an explicit playlist');
+});
+
+test('restoring opens the first playlist instead of claiming there are none', async () => {
+  const h = harness({
+    playlists: [
+      playlistFixture('pl-1', 'Вечернее', [trackFixture('t1')]),
+      playlistFixture('pl-2', 'Альбом', [])
+    ]
+  });
+  await h.api().restore({ selectFirst: true });
+
+  assert.equal(h.activePlaylistId(), 'pl-1', 'the first library opens on startup');
+  assert.equal(h.libraryTitle().textContent, 'Вечернее');
+  assert.equal(h.chips()[0].classes.has('active'), true);
+});
+
+test('restoring keeps an already open playlist', async () => {
+  const h = harness({
+    playlists: [
+      playlistFixture('pl-1', 'Вечернее', []),
+      playlistFixture('pl-2', 'Альбом', [])
+    ]
+  });
+  h.api().select('pl-2');
+  await h.api().restore({ selectFirst: true });
+
+  assert.equal(h.activePlaylistId(), 'pl-2', 'an explicit choice is not overridden');
+  assert.equal(h.libraryTitle().textContent, 'Альбом');
 });
 
 test('the selected playlist names the panel and enables the import', () => {

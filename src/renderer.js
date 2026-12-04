@@ -416,7 +416,9 @@ function visibleTracks() {
 function renderPlaylists() {
   const playlist = activePlaylist();
   if (libraryTitle) {
-    libraryTitle.textContent = playlist ? playlist.name : t('noPlaylists');
+    // Плейлисты могут существовать без открытого: «Плейлистов нет» было бы
+    // неправдой, поэтому пустой выбор зовёт выбрать чип.
+    libraryTitle.textContent = playlist ? playlist.name : (playlists.length ? t('selectPlaylist') : t('noPlaylists'));
   }
   const count = document.getElementById('track-count');
   if (count) count.textContent = String(visibleTracks().length);
@@ -637,7 +639,9 @@ function renderTracks() {
     // Без плейлиста остаётся только заголовок: кнопка «+ Создать плейлист»
     // уже говорит, что делать, и вторая строка была шумом. Внутри пустого
     // плейлиста подсказка про импорт напротив полезна.
-    const empty = playlist ? t('playlistEmpty') : t('noPlaylists');
+    // Без открытого плейлиста заголовок и список говорят одно и то же:
+    // «Выбери плейлист», если они есть, и «Плейлистов нет» — если нет.
+    const empty = playlist ? t('playlistEmpty') : (playlists.length ? t('selectPlaylist') : t('noPlaylists'));
     const hint = playlist ? t('emptyPlaylistHint') : '';
     list.innerHTML = `<div class="empty"><div class="empty-icon">♫</div><b>${escapeHtml(empty)}</b>` +
       (hint ? `<span>${escapeHtml(hint)}</span>` : '') + `</div>`;
@@ -1113,7 +1117,7 @@ addFilesButton.addEventListener('click', () =>
   }, 'chooseFiles')
 );
 
-async function restoreLibrary() {
+async function restoreLibrary({ selectFirst = false } = {}) {
   try {
     // Плейлисты приходят вместе со своими треками: общего пула нет, каждый
     // трек принадлежит ровно одному плейлисту.
@@ -1125,6 +1129,12 @@ async function restoreLibrary() {
     }));
     if (activePlaylistId && !playlists.some(playlist => playlist.id === activePlaylistId)) {
       activePlaylistId = null;
+      current = -1;
+    }
+    // При запуске открываем первую библиотеку: иначе при видимых чипах панель
+    // писала «Плейлистов нет» и нечего было играть.
+    if (selectFirst && !activePlaylistId && playlists.length) {
+      activePlaylistId = playlists[0].id;
       current = -1;
     }
     renderPlaylists();
@@ -1649,7 +1659,7 @@ document.getElementById('language-switch').addEventListener('click', async event
 libraryReadyPromise = (async () => {
   await languageReadyPromise;
   await restoreDiscordSettings();
-  await restoreLibrary();
+  await restoreLibrary({ selectFirst: true });
 })();
 
 document.getElementById('guild-select').addEventListener('change', () => {
