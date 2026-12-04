@@ -439,13 +439,14 @@ function setMasterVolume(rawValue) {
   if (!Number.isFinite(value)) return;
 
   // Local audio is captured from the main WebContents; browser audio is a
-  // separate source in the hidden mixer. Both follow this shared master value.
+  // separate source in the hidden mixer. Both follow this shared master value,
+  // поэтому значение всегда уходит в main-процесс: он держит его для будущих
+  // захватов и реконнектов. Прежнее условие «есть захваченная вкладка»
+  // оставляло микшер на старом значении, пока захват не начнётся.
   audio.volume = value;
-  if (browserTabs.some(tab => tab.captureId !== null)) {
-    window.hdab.setBrowserAudioVolume(value).catch(error => {
-      console.error('Unable to update browser capture volume:', error);
-    });
-  }
+  window.hdab.setBrowserAudioVolume(value).catch(error => {
+    console.error('Unable to update browser capture volume:', error);
+  });
 }
 
 async function ensureBrowserAudioCapture(tab) {

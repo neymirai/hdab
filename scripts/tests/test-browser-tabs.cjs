@@ -164,6 +164,7 @@ function harness() {
     let lastTabDropAt = 0;
     let activeSection = 'local';
     // Кэши узлы, которые нарезанный код берёт из document при загрузке.
+    const audio = { volume: 1 };
     const browserUrlInput = document.getElementById('browser-url');
     const browserBackButton = document.getElementById('browser-back');
     const browserViewFrame = document.getElementById('browser-view-frame');
@@ -174,8 +175,10 @@ function harness() {
     const volumeControl = document.getElementById('volume');
   `, context);
 
-  // Статусы, захват и общие помощники вкладок.
-  vm.runInContext(block('function getActiveBrowserTab() {', 'function createBrowserTabState('), context);
+  // Статусы, захват, общая громкость и помощники вкладок.
+  vm.runInContext(block('function getActiveBrowserTab() {', 'function setMasterVolume('), context);
+  vm.runInContext(block('function setMasterVolume(', 'async function ensureBrowserAudioCapture('), context);
+  vm.runInContext(block('async function ensureBrowserAudioCapture(', 'function createBrowserTabState('), context);
   // Создание, перетаскивание и закрытие.
   vm.runInContext(block('function createBrowserTabState(', 'function activateBrowserTab('), context);
   // Активация, кнопка «Назад», пустое состояние и выбор вкладки.
@@ -225,6 +228,30 @@ const dragTransfer = () => ({
   data: new Map(),
   setData(type, value) { this.data.set(type, value); },
   getData(type) { return this.data.get(type) || ''; }
+});
+
+test('the master volume reaches the mixer even without captured tabs', () => {
+  const h = harness();
+  h.run('setMasterVolume(0.25)');
+
+  assert.equal(h.run('audio.volume'), 0.25);
+  assert.deepEqual(h.captureIpc.volume, [0.25],
+    'the main process holds the master value for future captures');
+});
+
+test('the master volume follows the local player and the mixer together', () => {
+  const h = harness();
+  h.run('setMasterVolume(1)');
+  h.run('setMasterVolume(0.6)');
+  assert.deepEqual(h.captureIpc.volume, [1, 0.6]);
+  assert.equal(h.run('audio.volume'), 0.6);
+});
+
+test('a non-numeric volume change is ignored entirely', () => {
+  const h = harness();
+  h.run('setMasterVolume("loud")');
+  assert.deepEqual(h.captureIpc.volume, [], 'a broken slider value must not reach the mixer');
+  assert.equal(h.run('audio.volume'), 1, 'and must not move the local player');
 });
 
 test('a new tab builds its webview, nav item and listeners', () => {
