@@ -167,6 +167,12 @@ check(
   /\.playlist-chip-remove\s*\{[^}]*padding:\s*0\s*;/.test(srcCss),
   '.playlist-chip-remove { padding: 0 }'
 );
+// Крестик чипа должен быть того же размера, что у вкладки: 12px.
+check(
+  'the playlist close icon matches the tab size',
+  /\.playlist-chip-remove svg\s*\{[^}]*width:\s*12px;[^}]*height:\s*12px;/.test(srcCss),
+  '.playlist-chip-remove svg { width: 12px; height: 12px }'
+);
 // var(--x) должен быть объявлен
 const usedVars = new Set([...srcCss.matchAll(/var\(--([a-z-]+)\)/g)].map((m) => m[1]));
 const definedVars = new Set([...srcCss.matchAll(/^\s*--([a-z-]+):/gm)].map((m) => m[1]));

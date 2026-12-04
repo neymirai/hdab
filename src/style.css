@@ -372,7 +372,8 @@ h2 { margin: 0; color: var(--text); font-size: 19px; line-height: 1.3; font-weig
   opacity: 0; cursor: pointer;
   transition: opacity .15s ease, background .15s ease, color .15s ease;
 }
-.playlist-chip-remove svg { width: 10px; height: 10px; color: var(--text); }
+/* Крестик того же размера, что у вкладки: 12px. */
+.playlist-chip-remove svg { width: 12px; height: 12px; color: var(--text); }
 .playlist-chip:hover .playlist-chip-remove, .playlist-chip-remove:focus-visible { opacity: 1; }
 .playlist-chip-remove:hover { background: rgba(255,255,255,.12); color: var(--text); }
 
