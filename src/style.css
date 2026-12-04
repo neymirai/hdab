@@ -10,9 +10,12 @@
   --line: rgba(255,255,255,.14);
   --line-strong: rgba(255,255,255,.22);
   --line-soft: rgba(255,255,255,.07);
+  /* Единый цвет текста: как у кнопок навигации (Библиотека/Браузер) — #f2f3f5.
+     Токены --muted/--subtle сохранены как имена структуры, но все три
+     ссылаются на один цвет: иерархия строится размером и весом, не цветом. */
   --text: #f2f3f5;
-  --muted: #b5bac1;
-  --subtle: #949ba4;
+  --muted: #f2f3f5;
+  --subtle: #f2f3f5;
   --accent: #5c5e66;
   --accent-bright: #cfd2d8;
   --accent-soft: rgba(255,255,255,.1);
@@ -84,7 +87,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .nav svg { width: 18px; height: 18px; color: var(--subtle); transition: color .16s ease; }
 .nav span { font-size: 12px; font-weight: 560; }
 .nav:hover { background: rgba(255,255,255,.05); color: var(--text); }
-.nav.active { color: #fff; background: rgba(255,255,255,.1); box-shadow: inset 2px 0 var(--accent-bright); }
+.nav.active { color: var(--text); background: rgba(255,255,255,.1); box-shadow: inset 2px 0 var(--accent-bright); }
 .nav.active svg { color: var(--accent-bright); }
 /* Browser tabs */
 /* flex: 1 вместо max-height: список забирает всю высоту секции и скроллится,
@@ -105,7 +108,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 }
 .browser-tab:hover { background: rgba(255,255,255,.05); color: var(--text); }
 .browser-tab.dragging { opacity: .45; }
-.browser-tab.active { color: #fff; background: rgba(255,255,255,.1); box-shadow: inset 2px 0 var(--accent-bright); }
+.browser-tab.active { color: var(--text); background: rgba(255,255,255,.1); box-shadow: inset 2px 0 var(--accent-bright); }
 /* Маркер вставки идёт после .active: при равной специфичности иначе
    перекрывался бы тенью активной вкладки. */
 .browser-tab.drop-before { box-shadow: inset 0 2px var(--accent-bright); }
@@ -129,7 +132,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 }
 .browser-tab-close svg { width: 12px; height: 12px; }
 .browser-tab:hover .browser-tab-close, .browser-tab.active .browser-tab-close, .browser-tab-close:focus-visible { opacity: 1; }
-.browser-tab-close:hover { background: rgba(255,255,255,.1); color: #fff; }
+.browser-tab-close:hover { background: rgba(255,255,255,.1); color: var(--text); }
 .browser-tab-add {
   width: 100%; min-height: 34px; margin: 2px 0; padding: 0 12px 0 14px;
   display: flex; align-items: center; gap: 11px; border-radius: 9px;
@@ -200,7 +203,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .language-switch button:hover { color: var(--text); background: var(--btn-bg-hover); }
 .language-switch button.active {
   border-color: var(--btn-border-hover);
-  color: #fff;
+  color: var(--text);
   background: var(--btn-bg-primary);
 }
 .page-content { min-height: 0; flex: 1; overflow: hidden; }
@@ -228,7 +231,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 }
 .page-intro { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; margin-bottom: 25px; }
 
-h2 { margin: 0; color: #fff; font-size: 19px; line-height: 1.3; font-weight: 680; letter-spacing: -.025em; }
+h2 { margin: 0; color: var(--text); font-size: 19px; line-height: 1.3; font-weight: 680; letter-spacing: -.025em; }
 
 
 /* Buttons and library */
@@ -256,7 +259,7 @@ h2 { margin: 0; color: #fff; font-size: 19px; line-height: 1.3; font-weight: 680
 .primary svg { width: 16px; height: 16px; stroke-width: 2; }
 
 /* Primary — главное действие: светлое наполнение и белый текст. */
-.primary, .download-go, .browser-go { color: #fff; background: var(--btn-bg-primary); border-color: var(--btn-border-hover); }
+.primary, .download-go, .browser-go { color: var(--text); background: var(--btn-bg-primary); border-color: var(--btn-border-hover); }
 .primary:hover, .download-go:hover, .browser-go:hover { background: rgba(255,255,255,.16); }
 .library-toolbar { min-height: 60px; display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 0 15px; border: 1px solid var(--line); border-bottom: 0; border-radius: 12px 12px 0 0; background: var(--surface-raised); }
 .library-toolbar-title { display: flex; align-items: center; gap: 10px; }
@@ -331,7 +334,10 @@ webview { width: 100%; min-height: 0; flex: 1; display: flex; border: 0; backgro
 .settings-fields { display: flex; flex-direction: column; gap: 15px; padding: 19px 0; }
 .settings-fields label { min-width: 0; display: flex; flex-direction: column; gap: 7px; color: var(--subtle); font-size: 8px; font-weight: 750; letter-spacing: .11em; }
 .settings-fields input, .settings-fields select { width: 100%; min-width: 0; height: 39px; padding: 0 11px; border: 1px solid var(--line-strong); border-radius: 7px; outline: 0; color: var(--text); background: var(--inset); font-size: 10px; letter-spacing: 0; transition: border-color .15s ease, box-shadow .15s ease; }
-.settings-fields input::placeholder { color: var(--subtle); }
+.settings-fields input::placeholder { color: var(--text); }
+/* Подсказка в поле — тот же цвет текста, различимая прозрачностью: иначе
+   введённое и подсказка стали бы неотличимы. */
+input::placeholder { color: var(--text); opacity: .5; }
 .settings-fields input:focus, .settings-fields select:focus { border-color: rgba(255,255,255,.42); box-shadow: 0 0 0 3px rgba(255,255,255,.08); }
 .settings-fields select option { color: var(--text); background: var(--surface-raised); }
 .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
@@ -351,7 +357,7 @@ webview { width: 100%; min-height: 0; flex: 1; display: flex; border: 0; backgro
 .connection-mode { display: flex; gap: 6px; padding: 4px; border: 1px solid var(--line-soft); border-radius: 11px; background: var(--btn-bg); }
 .connection-mode button { flex: 1; padding: 9px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--muted); font-size: 10px; font-weight: 650; cursor: pointer; transition: background .15s ease, color .15s ease, border-color .15s ease; }
 .connection-mode button:hover { color: var(--text); background: var(--btn-bg-hover); }
-.connection-mode button.active { color: #fff; background: var(--btn-bg-primary); border-color: var(--btn-border-hover); }
+.connection-mode button.active { color: var(--text); background: var(--btn-bg-primary); border-color: var(--btn-border-hover); }
 .connection-mode button:focus-visible { outline: 2px solid var(--accent-bright); outline-offset: 2px; }
 .automatic-picker { display: grid; gap: 12px; }
 .manual-ids { padding-top: 13px; }
@@ -379,7 +385,7 @@ webview { width: 100%; min-height: 0; flex: 1; display: flex; border: 0; backgro
 .controls button { width: 34px; height: 33px; display: grid; place-items: center; border-radius: 9px; color: var(--muted); background: transparent; }
 .controls button:hover { color: var(--text); background: rgba(255,255,255,.05); }
 .controls button svg { width: 20px; height: 20px; fill: none; }
-.controls .play { width: 40px; height: 40px; border: 1px solid var(--btn-border-hover); border-radius: 50%; color: #fff; background: var(--btn-bg-primary); }
+.controls .play { width: 40px; height: 40px; border: 1px solid var(--btn-border-hover); border-radius: 50%; color: var(--text); background: var(--btn-bg-primary); }
 .controls .play:hover { background: rgba(255,255,255,.16); }
 .controls .play svg { width: 20px; height: 20px; fill: currentColor; stroke: currentColor; }
 .timeline { display: flex; align-items: center; gap: 12px; color: var(--subtle); font-size: 10px; font-variant-numeric: tabular-nums; }
@@ -503,7 +509,7 @@ input[type="range"] { height: 4px; accent-color: #8e8f96; cursor: pointer; }
 .track-remove:hover {
   border-color: var(--line-strong);
   background: rgba(255,255,255,.12);
-  color: #fff;
+  color: var(--text);
 }
 .track.missing .track-title,
 .track.missing small { color: var(--subtle); }
