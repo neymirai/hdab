@@ -657,8 +657,10 @@ function createBrowserTab(url = DEFAULT_BROWSER_URL) {
 
   selectButton.addEventListener('click', event => {
     // Клик, синтезированный сразу после перетаскивания, не должен заново
-    // открывать вкладку: у него нет счётчика нажатий.
-    if (event.detail === 0 || Date.now() - lastTabDropAt < 400) return;
+    // открывать вкладку. Фильтр — только временное окно: у клика с
+    // клавиатуры (Enter) detail тоже 0, и проверка detail блокировала бы
+    // активацию вкладки без мыши.
+    if (Date.now() - lastTabDropAt < 400) return;
     selectBrowserTab(tab.id);
   });
   closeButton.addEventListener('click', () => closeBrowserTab(tab.id));
@@ -935,8 +937,13 @@ libraryPanel.addEventListener('dragover', event => {
 libraryPanel.addEventListener('dragleave', event => {
   if (!dragContainsFiles(event)) return;
   event.preventDefault();
-  libraryDragDepth = Math.max(0, libraryDragDepth - 1);
-  if (libraryDragDepth === 0) libraryPanel.classList.remove('drag-over');
+  // Уход решается по relatedTarget, а не счётчиком глубины: при переносе
+  // между дочерними элементами счётчик расходился, а при сбросе файла за
+  // пределами окна dragend не доходил до нашего обработчика вовсе —
+  // оверлей «Отпустите файлы» оставался висеть до следующего dragenter.
+  if (event.relatedTarget && libraryPanel.contains(event.relatedTarget)) return;
+  libraryDragDepth = 0;
+  libraryPanel.classList.remove('drag-over');
 });
 
 libraryPanel.addEventListener('drop', event => {

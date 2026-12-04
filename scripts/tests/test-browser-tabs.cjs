@@ -416,6 +416,20 @@ test('a click synthesised right after a drag must not switch tabs', () => {
   assert.deepEqual(h.navigations, ['browser']);
 });
 
+test('a keyboard Enter without a preceding drag activates the tab', () => {
+  const h = harness();
+  const first = h.createTab();
+  const second = h.createTab();
+  h.run(`activateBrowserTab(${first.id})`);
+  h.setLastDropAt(Date.now() - 5000);
+
+  // Enter с клавиатуры приходит с detail === 0: прежняя проверка detail
+  // блокировала активацию вкладки без мыши.
+  second.selectButton.emit('click', { detail: 0 });
+  assert.equal(h.activeTabId(), second.id);
+  assert.deepEqual(h.navigations, ['browser']);
+});
+
 test('a drag that leaves towards a child button keeps the insertion mark', () => {
   const h = harness();
   const first = h.createTab();

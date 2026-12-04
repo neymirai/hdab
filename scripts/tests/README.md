@@ -249,6 +249,24 @@ node .\scripts\tests\test-main-lifecycle.cjs
 Window creation, local-playback reset on navigation, reload behaviour and shutdown
 ordering (settings mutation queue, capture sources and voice session teardown).
 
+## Library file drop
+
+```powershell
+node .\scripts\tests\test-library-drag.cjs
+```
+
+The "release files to add them" overlay must never stick. The old depth counter
+leaked whenever `dragend` did not reach our handler — dropping a file outside
+the application window ends the drag on the source outside our document — so
+the overlay stayed until the next `dragenter`. Leaving is now decided by
+`relatedTarget`: a child keeps the overlay, anything outside (including a
+`null` target when the cursor leaves the document) clears it. The suite also
+covers non-file drags staying invisible, the drop importing exactly the
+dropped files, an empty drop importing nothing, and the global `dragend`
+reset. The same file gained a check that a keyboard `Enter` on a browser tab
+activates it: the old `detail === 0` guard filtered synthetic post-drag clicks
+and keyboard activation alike.
+
 ## FFmpeg lifecycle
 
 ```powershell

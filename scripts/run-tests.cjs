@@ -25,6 +25,7 @@ const EXPECTED_SUITES = [
   'test-ffmpeg-lifecycle.cjs',
   'test-i18n-rules.cjs',
   'test-idle-activity.cjs',
+  'test-library-drag.cjs',
   'test-main-lifecycle.cjs',
   'test-opus-recovery.cjs',
   'test-pcm-backpressure.cjs',
