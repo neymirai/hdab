@@ -139,13 +139,16 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .browser-tab-close svg { width: 12px; height: 12px; }
 .browser-tab:hover .browser-tab-close, .browser-tab.active .browser-tab-close, .browser-tab-close:focus-visible { opacity: 1; }
 .browser-tab-close:hover { background: rgba(255,255,255,.1); color: var(--text); }
+/* Крестик закрытия рисуется тем же цветом, что и подписи: цвет задан явно,
+   чтобы наследование не оставило его серым. */
+.browser-tab-close svg { width: 12px; height: 12px; color: var(--text); }
 .browser-tab-add {
   width: 100%; min-height: 34px; margin: 2px 0; padding: 0 12px 0 14px;
   display: flex; align-items: center; gap: 11px; border-radius: 9px;
   text-align: left; color: var(--subtle); background: transparent; font-size: 11px; font-weight: 560;
   transition: background .16s ease, color .16s ease;
 }
-.browser-tab-add svg { width: 14px; height: 14px; margin-left: 2px; flex: 0 0 14px; }
+.browser-tab-add svg { width: 14px; height: 14px; margin-left: 2px; flex: 0 0 14px; color: var(--text); }
 .browser-tab-add:hover:not(:disabled) { background: rgba(255,255,255,.05); color: var(--text); }
 .browser-tab-add:disabled { cursor: default; opacity: .45; }
 .browser-tab-view { min-height: 0; flex: 1; display: flex; flex-direction: column; }
@@ -324,7 +327,7 @@ h2 { margin: 0; color: var(--text); font-size: 19px; line-height: 1.3; font-weig
   font-size: 10px; font-weight: 650; cursor: pointer;
   transition: background .15s ease, color .15s ease, border-color .15s ease;
 }
-.playlist-create svg { width: 12px; height: 12px; }
+.playlist-create svg { width: 12px; height: 12px; color: var(--text); }
 .playlist-create:hover { color: var(--text); background: var(--btn-bg-hover); border-color: var(--btn-border-hover); }
 .playlist-chip {
   min-height: 28px; flex: 0 0 auto;
@@ -362,7 +365,7 @@ h2 { margin: 0; color: var(--text); font-size: 19px; line-height: 1.3; font-weig
   opacity: 0; cursor: pointer;
   transition: opacity .15s ease, background .15s ease, color .15s ease;
 }
-.playlist-chip-remove svg { width: 10px; height: 10px; }
+.playlist-chip-remove svg { width: 10px; height: 10px; color: var(--text); }
 .playlist-chip:hover .playlist-chip-remove, .playlist-chip-remove:focus-visible { opacity: 1; }
 .playlist-chip-remove:hover { background: rgba(255,255,255,.12); color: var(--text); }
 
