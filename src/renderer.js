@@ -430,16 +430,8 @@ function renderPlaylists() {
 
   // Кнопка создания едет в конце строки, как «Новая вкладка» у вкладок
   // браузера: replaceChildren её снимает, поэтому renderPlaylists обязан
-  // вернуть её на место — и в пустом состоянии тоже.
+  // вернуть её на место — и в пустом состоянии тоже, где она остаётся одна.
   playlistsBar.replaceChildren();
-  if (!playlists.length) {
-    const empty = document.createElement('p');
-    empty.className = 'playlists-bar-empty';
-    empty.textContent = t('noPlaylistsHint');
-    playlistsBar.appendChild(empty);
-    if (createPlaylistButton) playlistsBar.appendChild(createPlaylistButton);
-    return;
-  }
   for (const item of playlists) {
     const chip = document.createElement('div');
     chip.className = `playlist-chip${item.id === activePlaylistId ? ' active' : ''}`;
@@ -639,11 +631,13 @@ function renderTracks() {
   const count = document.getElementById('track-count');
   if (count) count.textContent = String(view.length);
   if (!view.length) {
-    // Без плейлиста нечего показывать кроме приглашения его создать: общего
-    // пула нет, каждый трек живёт в своём плейлисте.
+    // Без плейлиста остаётся только заголовок: кнопка «+ Создать плейлист»
+    // уже говорит, что делать, и вторая строка была шумом. Внутри пустого
+    // плейлиста подсказка про импорт напротив полезна.
     const empty = playlist ? t('playlistEmpty') : t('noPlaylists');
-    const hint = playlist ? t('emptyPlaylistHint') : t('noPlaylistsHint');
-    list.innerHTML = `<div class="empty"><div class="empty-icon">♫</div><b>${escapeHtml(empty)}</b><span>${escapeHtml(hint)}</span></div>`;
+    const hint = playlist ? t('emptyPlaylistHint') : '';
+    list.innerHTML = `<div class="empty"><div class="empty-icon">♫</div><b>${escapeHtml(empty)}</b>` +
+      (hint ? `<span>${escapeHtml(hint)}</span>` : '') + `</div>`;
     return;
   }
   list.innerHTML = view.map((track, index) => {

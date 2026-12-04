@@ -223,9 +223,10 @@ test('an empty library invites a playlist instead of a track list', () => {
   const h = harness({ playlists: [] });
   h.renderPlaylists();
 
+  // Строка чипов пуста — только кнопка создания: надпись-подсказка была шумом.
   assert.equal(h.chips().length, 0, 'no playlists means no chips');
-  assert.equal(h.barChildren()[0].textContent, 'noPlaylistsHint');
-  assert.equal(h.barChildren()[1].id, 'create-playlist', 'the create button stays available');
+  assert.equal(h.barChildren().length, 1, 'the create button is the only row content');
+  assert.equal(h.barChildren()[0].id, 'create-playlist', 'the create button stays available');
   assert.equal(h.libraryTitle().textContent, 'noPlaylists');
   assert.equal(h.trackCount().textContent, '0');
   assert.equal(h.importButton().disabled, true, 'import needs a selected playlist');

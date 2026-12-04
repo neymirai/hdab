@@ -313,8 +313,6 @@ h2 { margin: 0; color: var(--text); font-size: 19px; line-height: 1.3; font-weig
   background: var(--surface-raised);
   overflow-x: auto; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.18) transparent;
 }
-/* Плейлистов нет: подсказка вместо чипов. */
-.playlists-bar-empty { margin: 0; color: var(--muted); font-size: 10px; }
 /* Кнопка создания едет в конце строки, как «Новая вкладка»: тот же язык
    чипа, но с плюсом и первым планом. */
 .playlist-create {
