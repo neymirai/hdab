@@ -258,6 +258,16 @@ h2 { margin: 0; color: var(--text); font-size: 19px; line-height: 1.3; font-weig
 }
 .primary svg { width: 16px; height: 16px; stroke-width: 2; }
 
+/* Размер кнопок не зависит от языка: min-width взят по самой длинной подписи
+   из обоих словарей (замерены рендером), поэтому RU и EN дают одну ширину. */
+.download-go { min-width: 120px; }
+.browser-go { min-width: 120px; }
+#discover-guilds { min-width: 135px; }
+#connect { min-width: 145px; }
+#disconnect { min-width: 100px; }
+#updates-check { min-width: 160px; }
+.app-dialog .primary, .app-dialog .secondary { min-width: 100px; }
+
 /* Primary — главное действие: светлое наполнение и белый текст. */
 .primary, .download-go, .browser-go { color: var(--text); background: var(--btn-bg-primary); border-color: var(--btn-border-hover); }
 .primary:hover, .download-go:hover, .browser-go:hover { background: rgba(255,255,255,.16); }
@@ -474,7 +484,8 @@ input[type="range"] { height: 4px; accent-color: #8e8f96; cursor: pointer; }
   display: flex; justify-content: flex-end; gap: 9px;
   padding-top: 16px; border-top: 1px solid var(--line-soft);
 }
-.app-dialog-actions button { min-width: 88px; min-height: 36px; font-size: 11px; }
+/* Кнопки диалога — те же кнопки системы: высота, шрифт и радиус из токенов. */
+.app-dialog-actions button { min-width: 100px; min-height: var(--btn-min-h); font-size: 10px; font-weight: 650; }
 .app-dialog-actions button[hidden] { display: none; }
 @keyframes dialog-appear {
   from { opacity: 0; transform: translateY(5px) scale(.98); }
