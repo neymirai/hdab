@@ -20,6 +20,7 @@ contextBridge.exposeInMainWorld('hdab', {
   },
   loadUiLanguage: () => ipcRenderer.invoke('app-language:load'),
   saveUiLanguage: language => ipcRenderer.invoke('app-language:save', language),
+  loadAppInfo: () => ipcRenderer.invoke('app:info'),
   loadDiscordSettings: () => ipcRenderer.invoke('discord:settings:load'),
   discoverDiscordGuilds: details => ipcRenderer.invoke('discord:discover', details),
   connectDiscord: details => ipcRenderer.invoke('discord:connect', details),

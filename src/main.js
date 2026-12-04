@@ -382,6 +382,20 @@ ipcMain.handle('audio-capture:set-browser-volume', async (event, value) => {
   return setBrowserAudioVolume(value);
 });
 
+// Версия приложения — из package.json через Electron: сайдбар показывает её
+// как есть, без каких-либо вычислений от источника. Смену версии делает
+// владелец проекта явно, под релиз.
+ipcMain.handle('app:info', async event => {
+  if (!isTrustedWindowSender(event)) {
+    throw new Error('Недопустимый источник запроса информации о приложении.');
+  }
+  return {
+    version: app.getVersion(),
+    packaged: app.isPackaged,
+    platform: process.platform
+  };
+});
+
 ipcMain.handle('app-language:load', async event => {
   if (!isTrustedWindowSender(event)) {
     throw new Error('Недопустимый источник запроса языка интерфейса.');

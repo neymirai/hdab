@@ -21,6 +21,7 @@ const APP_CHANNELS = [
   'files:pick', 'files:import-dropped', 'library:load', 'library:remove', 'library:reorder',
   'audio-capture:start-browser', 'audio-capture:stop-browser', 'audio-capture:set-browser-volume',
   'ytdlp:download',
+  'app:info',
   'app-language:load', 'app-language:save', 'discord:settings:load', 'discord:discover',
   'discord:connect', 'discord:disconnect',
   'updates:state', 'updates:check'
@@ -250,6 +251,19 @@ test('discord:discover rejects an invalid token through the real domain', async 
 });
 
 // --- Поведение обработчиков: guard, делегация и контракты ответов ---
+test('app:info reports the package version and the host platform', async () => {
+  const app = loadApplication();
+  const window = await settleStartup(app);
+  const info = await app.handlers.get('app:info')({ sender: window.webContents });
+  // Версия честная: из package.json, без вычислений от источника сборки.
+  assert.deepEqual(info, { version: '1.0.0', packaged: false, platform: process.platform });
+  await assert.rejects(
+    app.handlers.get('app:info')({ sender: {} }),
+    /Недопустимый источник/,
+    'app:info must refuse a foreign sender'
+  );
+});
+
 test('every invoke handler rejects a foreign sender', async () => {
   const app = loadApplication();
   await settleStartup(app);

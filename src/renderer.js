@@ -1550,3 +1550,20 @@ i18n.setLanguage('ru');
 refreshDynamicText();
 // Изначально вкладок нет: панель браузера показывает подсказку.
 updateBrowserEmptyState();
+
+// Версия приложения приходит из package.json через main-процесс: разметка
+// держит только понятное значение до ответа. Никаких вычислений от источника
+// сборки — версию меняет владелец проекта явно, под релиз.
+const PLATFORM_LABELS = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' };
+function formatAppVersion(info) {
+  const version = String(info?.version || '').trim();
+  const platform = PLATFORM_LABELS[info?.platform] || String(info?.platform || '').trim();
+  return [version, platform].filter(Boolean).join(' · ');
+}
+function renderAppVersion(info) {
+  const badge = document.getElementById('app-version');
+  if (badge) badge.textContent = formatAppVersion(info);
+}
+window.hdab.loadAppInfo()
+  .then(renderAppVersion)
+  .catch(error => console.error('Unable to read the application version:', error));
