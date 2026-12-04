@@ -173,6 +173,33 @@ check(
   /\.playlist-chip-remove svg\s*\{[^}]*width:\s*12px;[^}]*height:\s*12px;/.test(srcCss),
   '.playlist-chip-remove svg { width: 12px; height: 12px }'
 );
+// Пункты «Библиотека» и «Браузер» несут ведущие значки; у «Браузера» — та же
+// иконка окна, что у вкладок, чтобы пункт и его вкладки читались одной семьёй.
+const navMarkup = (tabName) => {
+  const at = srcHtml.indexOf(`data-tab="${tabName}"`);
+  const open = srcHtml.lastIndexOf('<button', at);
+  const close = srcHtml.indexOf('</button>', at);
+  return srcHtml.slice(open, close);
+};
+const navIcons = ['local', 'browser'].filter((name) => navMarkup(name).includes('class="nav-icon"'));
+check(
+  'both sidebar tabs carry a leading icon',
+  navIcons.length === 2,
+  navIcons.join(', ') || 'local, browser'
+);
+const browserGlyph = '<rect x="4" y="5" width="16" height="14" rx="2.5"/><path d="M4 9.5h16"/>';
+check(
+  'the browser nav icon matches the browser tab icon',
+  navMarkup('browser').includes(browserGlyph),
+  'window glyph'
+);
+// Значок вкладки красится цветом подписи в обоих состояниях, а не серым.
+check(
+  'the browser tab icon paints in the text color',
+  /\.browser-tab-select > svg:first-child\s*\{[^}]*color:\s*var\(--text\)/.test(srcCss) &&
+    /\.browser-tab\.active \.browser-tab-select > svg:first-child\s*\{[^}]*color:\s*var\(--text\)/.test(srcCss),
+  'color: var(--text)'
+);
 // var(--x) должен быть объявлен
 const usedVars = new Set([...srcCss.matchAll(/var\(--([a-z-]+)\)/g)].map((m) => m[1]));
 const definedVars = new Set([...srcCss.matchAll(/^\s*--([a-z-]+):/gm)].map((m) => m[1]));

@@ -91,10 +91,14 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
   transition: background .16s ease, color .16s ease, transform .16s ease;
 }
 .nav svg { width: 18px; height: 18px; color: var(--subtle); transition: color .16s ease; }
+/* Ведущие значки навигации — цветом подписи, в том числе у активного пункта:
+   активная вкладка не должна сереть свой значок. */
+.nav .nav-icon { flex: 0 0 18px; color: var(--text); }
 .nav span { font-size: 12px; font-weight: 560; }
 .nav:hover { background: rgba(255,255,255,.05); color: var(--text); }
 .nav.active { color: var(--text); background: rgba(255,255,255,.1); box-shadow: inset 2px 0 var(--accent-bright); }
 .nav.active svg { color: var(--accent-bright); }
+.nav.active .nav-icon { color: var(--text); }
 /* Browser tabs */
 /* flex: 1 вместо max-height: список забирает всю высоту секции и скроллится,
    когда вкладок много. Лимита на количество вкладок нет: окно не растягивается,
@@ -124,8 +128,8 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
   display: flex; align-items: center; gap: 11px; padding: 0 4px 0 14px;
   border-radius: 9px; text-align: left; color: inherit; background: transparent;
 }
-.browser-tab-select > svg:first-child { width: 14px; height: 14px; margin-left: 2px; flex: 0 0 14px; color: var(--subtle); transition: color .16s ease; }
-.browser-tab.active .browser-tab-select > svg:first-child { color: var(--accent-bright); }
+.browser-tab-select > svg:first-child { width: 14px; height: 14px; margin-left: 2px; flex: 0 0 14px; color: var(--text); transition: color .16s ease; }
+.browser-tab.active .browser-tab-select > svg:first-child { color: var(--text); }
 .browser-tab-title { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; font-weight: 560; }
 .tab-audio-indicator { display: none; flex: 0 0 auto; width: 13px; height: 13px; color: var(--accent-bright); }
 .is-playing .tab-audio-indicator { display: block; }
