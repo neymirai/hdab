@@ -59,7 +59,10 @@ let opusStream = null;
 let firstPcmFrameLogged = false;
 let blockedPcmEncoder = null;
 let opusPipelineRecoveryTimer = null;
-let opusPipelineStableTimer = null;
+// Счётчик ограничивает ПОСЛЕДОВАТЕЛЬНЫЕ неудачи восстановления: успешное
+// восстановление обнуляет бюджет, поэтому долгая здоровая сессия не копит
+// сбои за час. Терминальная opusError наступает только после
+// MAX_OPUS_RECOVERY_ATTEMPTS неудач подряд.
 let opusPipelineRecoveryAttempts = 0;
 let opusPipelineGeneration = 0;
 let discordDisconnecting = false;
@@ -305,9 +308,7 @@ function attachDiscordClientMonitoring(client, generation) {
 function disposeOpusPipeline() {
   opusPipelineGeneration += 1;
   if (opusPipelineRecoveryTimer) clearTimeout(opusPipelineRecoveryTimer);
-  if (opusPipelineStableTimer) clearTimeout(opusPipelineStableTimer);
   opusPipelineRecoveryTimer = null;
-  opusPipelineStableTimer = null;
   const encoder = opusEncoder;
   opusEncoder = null;
   opusStream = null;
@@ -380,16 +381,12 @@ function createOpusPipeline() {
   if (getIdleState().suspended) {
     try { audioPlayer.pause(); } catch {}
   }
-
-  if (opusPipelineStableTimer) clearTimeout(opusPipelineStableTimer);
-  opusPipelineStableTimer = setTimeout(() => {
-    opusPipelineStableTimer = null;
-    if (generation === opusPipelineGeneration) opusPipelineRecoveryAttempts = 0;
-  }, 30_000);
 }
 
 function scheduleOpusPipelineRecovery(reason) {
   if (discordDisconnecting || !audioPlayer || !voiceConnection || opusPipelineRecoveryTimer) return;
+  // Бюджет — последовательные неудачи: прежний таймер «стабильности» обнулял
+  // счётчик через 30 с, и в долгой сессии восстановление циклилось вечно.
   if (opusPipelineRecoveryAttempts >= MAX_OPUS_RECOVERY_ATTEMPTS) {
     publishDiscordState({
       phase: 'error',
@@ -411,6 +408,9 @@ function scheduleOpusPipelineRecovery(reason) {
       // The voice connection is the authority on whether audio can be sent.
       // An encoder restart while voice is Disconnected must not claim success.
       if (voiceConnection.state.status === VoiceConnectionStatus.Ready) {
+        // Конвейер подтверждён работающим: следующий сбой получает полный
+        // бюджет попыток, а не продолжение старого счёта.
+        opusPipelineRecoveryAttempts = 0;
         const channelName = currentChannel?.name || '';
         publishDiscordState({
           phase: 'connected',

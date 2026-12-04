@@ -13,8 +13,9 @@ const PCM_FRAME_BYTES = OPUS_FRAME_SAMPLES * CHANNELS * 2; // stereo s16le
 // missed frames (~60 s), so scheduler hiccups never cut the stream short.
 const OPUS_MAX_MISSED_FRAMES = 3000;
 
-// Восстановление Opus-конвейера: количество попыток и сообщение о
-// кике/переносе — общие для main-процесса и домена голоса.
+// Восстановление Opus-конвейера: бюджет ПОСЛЕДОВАТЕЛЬНЫХ неудач (успешное
+// восстановление его обнуляет) и сообщение о кике/переносе — общие для
+// main-процесса и домена голоса.
 const MAX_OPUS_RECOVERY_ATTEMPTS = 3;
 // Кик и перенос показываются одинаково: целевого канала не отслеживаем.
 const BOT_REMOVED_FROM_CHANNEL_MESSAGE = 'Бот был отключён/перемещен из голосового канала. Трансляция остановлена.';

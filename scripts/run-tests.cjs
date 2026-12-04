@@ -25,6 +25,7 @@ const EXPECTED_SUITES = [
   'test-i18n-rules.cjs',
   'test-idle-activity.cjs',
   'test-main-lifecycle.cjs',
+  'test-opus-recovery.cjs',
   'test-pcm-backpressure.cjs',
   'test-pcm-worklet.cjs',
   'test-settings-schema.cjs',

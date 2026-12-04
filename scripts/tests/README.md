@@ -263,6 +263,21 @@ Fake Electron and a controllable clock: a quiet stretch keeps capture running, a
 real pause suspends after the idle window, resuming restores sources, and
 `releaseLiveSources()` keeps them desired.
 
+## Opus pipeline recovery
+
+```powershell
+node .\scripts\tests\test-opus-recovery.cjs
+```
+
+Slices `createOpusPipeline()` and `scheduleOpusPipelineRecovery()` out of
+`src/domains/discord-voice.js` with a throwing/succeeding fake encoder. The
+budget `MAX_OPUS_RECOVERY_ATTEMPTS` bounds **consecutive** failures: three
+failed recoveries end in a terminal `opusError`, a confirmed recovery resets
+the counter so a long healthy session is not punished, an unconfirmed one
+(voice not `Ready`) keeps it spent, and a fresh pipeline arms no timer. The
+old 30-second stability timer reset the counter behind the session's back,
+so recovery cycled forever and the suite pins that it is gone.
+
 ## PCM backpressure
 
 ```powershell
