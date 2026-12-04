@@ -143,7 +143,7 @@ check(
   htmlClasses.every((name) => cssClasses.has(name)),
   htmlClasses.filter((c) => !cssClasses.has(c)).join(', ') || `${htmlClasses.length} classes`
 );
-// Кнопки создания несут один и тот же значок «плюс в круге» перед подписью:
+// Кнопки создания несут один и тот же обычный плюс перед подписью:
 // он читается как добавление, а не как крестик закрытия.
 const buttonMarkup = (id) => {
   const at = srcHtml.indexOf(`id="${id}"`);
@@ -153,7 +153,7 @@ const buttonMarkup = (id) => {
 };
 const buttonsWithIcon = ['create-playlist', 'new-browser-tab'].filter((id) => {
   const markup = buttonMarkup(id);
-  return markup.includes('<circle cx="12" cy="12" r="8"') && markup.includes('M12 8.5v7M8.5 12h7');
+  return markup.includes('<path d="M12 5v14M5 12h14"') && !markup.includes('<circle');
 });
 check(
   'the create buttons carry the add icon',
