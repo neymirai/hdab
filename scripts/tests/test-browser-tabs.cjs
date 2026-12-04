@@ -268,6 +268,11 @@ test('a new tab builds its webview, nav item and listeners', () => {
   assert.equal(list.children[0], tab.navItem);
   assert.equal(list.children[1], h.element('new-browser-tab'));
   assert.equal(tab.navItem.dataset.browserTab, '1');
+  // Крестик закрытия — часть вкладки: кнопки создания он не заменяет.
+  assert.ok(
+    tab.navItem.children.some(child => child.className === 'browser-tab-close'),
+    'the tab keeps its close button'
+  );
 
   // Все события, от которых зависит захват и индикатор звука.
   for (const type of ['dom-ready', 'media-started-playing', 'media-paused', 'page-title-updated', 'did-navigate']) {

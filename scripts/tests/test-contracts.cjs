@@ -143,6 +143,20 @@ check(
   htmlClasses.every((name) => cssClasses.has(name)),
   htmlClasses.filter((c) => !cssClasses.has(c)).join(', ') || `${htmlClasses.length} classes`
 );
+// Кнопки создания — текстовые: плюс перед подписью читался как отдельный
+// крестик рядом с кнопкой, поэтому иконка убрана из обеих.
+const buttonMarkup = (id) => {
+  const at = srcHtml.indexOf(`id="${id}"`);
+  const open = srcHtml.lastIndexOf('<button', at);
+  const close = srcHtml.indexOf('</button>', at);
+  return srcHtml.slice(open, close);
+};
+const buttonsWithIcon = ['create-playlist', 'new-browser-tab'].filter((id) => buttonMarkup(id).includes('<svg'));
+check(
+  'the create buttons are text-only',
+  buttonsWithIcon.length === 0,
+  buttonsWithIcon.join(', ') || 'create-playlist, new-browser-tab'
+);
 // var(--x) должен быть объявлен
 const usedVars = new Set([...srcCss.matchAll(/var\(--([a-z-]+)\)/g)].map((m) => m[1]));
 const definedVars = new Set([...srcCss.matchAll(/^\s*--([a-z-]+):/gm)].map((m) => m[1]));
