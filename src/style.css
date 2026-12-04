@@ -262,6 +262,10 @@ h2 { margin: 0; color: var(--text); font-size: 19px; line-height: 1.3; font-weig
    из обоих словарей (замерены рендером), поэтому RU и EN дают одну ширину. */
 .download-go { min-width: 120px; }
 .browser-go { min-width: 120px; }
+/* Кнопки плейлистов: ширина по самой длинной подписи обоих словарей. */
+#create-playlist { min-width: 120px; }
+#rename-playlist { min-width: 110px; }
+#delete-playlist { min-width: 122px; }
 #discover-guilds { min-width: 135px; }
 #connect { min-width: 145px; }
 #disconnect { min-width: 100px; }
@@ -293,6 +297,89 @@ h2 { margin: 0; color: var(--text); font-size: 19px; line-height: 1.3; font-weig
 .track-num { width: 22px; color: var(--subtle); font-size: 10px; font-variant-numeric: tabular-nums; }
 .track-title { min-width: 0; flex: 1; overflow: hidden; color: var(--text); font-size: 11px; font-weight: 580; text-overflow: ellipsis; white-space: nowrap; }
 .track small { color: var(--subtle); font-size: 9px; }
+
+/* Плейлисты: полоса чипов между панелью инструментов и списком треков —
+   тем же языком, что навигация: hairline + полупрозрачный фон. */
+.playlists-bar {
+  display: flex; align-items: center; gap: 8px;
+  padding: 9px 15px;
+  border: 1px solid var(--line); border-top: 0; border-bottom: 0;
+  background: var(--surface-raised);
+  overflow-x: auto; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.18) transparent;
+}
+.playlist-chip {
+  min-height: 28px; flex: 0 0 auto;
+  display: inline-flex; align-items: center; gap: 7px;
+  padding: 0 10px;
+  border: 1px solid var(--line); border-radius: 9px;
+  color: var(--muted); background: var(--btn-bg);
+  font-size: 10px; font-weight: 650; cursor: pointer;
+  transition: background .15s ease, color .15s ease, border-color .15s ease;
+}
+.playlist-chip:hover { color: var(--text); background: var(--btn-bg-hover); border-color: var(--btn-border-hover); }
+.playlist-chip.active { color: var(--text); background: var(--btn-bg-primary); border-color: var(--btn-border-hover); }
+.playlist-chip-name { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.playlist-chip-count {
+  min-width: 19px; padding: 1px 5px;
+  border: 1px solid var(--line); border-radius: 20px;
+  color: var(--muted); background: rgba(255,255,255,.04);
+  text-align: center; font-size: 9px;
+}
+.playlist-chip-remove {
+  width: 18px; height: 18px; flex: 0 0 18px;
+  display: grid; place-items: center;
+  border-radius: 5px; color: var(--muted); background: transparent;
+  opacity: 0; cursor: pointer;
+  transition: opacity .15s ease, background .15s ease, color .15s ease;
+}
+.playlist-chip-remove svg { width: 10px; height: 10px; }
+.playlist-chip:hover .playlist-chip-remove, .playlist-chip-remove:focus-visible { opacity: 1; }
+.playlist-chip-remove:hover { background: rgba(255,255,255,.12); color: var(--text); }
+/* Кнопка «в плейлист» у трека — та же квадратная иконка, что удаление. */
+.track-playlist-add {
+  width: 28px; height: 28px; flex: 0 0 28px;
+  display: grid; place-items: center;
+  border: 1px solid var(--line); border-radius: 7px;
+  color: var(--accent-bright); background: rgba(255,255,255,.05);
+  cursor: pointer; opacity: .82;
+  transition: background .14s ease, color .14s ease, opacity .14s ease, border-color .14s ease;
+}
+.track-playlist-add svg { width: 13px; height: 13px; }
+.track:hover .track-playlist-add, .track-playlist-add:focus-visible { opacity: 1; }
+.track-playlist-add:hover { border-color: var(--line-strong); background: rgba(255,255,255,.12); color: var(--text); }
+.track-playlist-add[aria-pressed="true"] { color: var(--text); background: rgba(255,255,255,.14); }
+
+/* Меню «Добавить в плейлист»: всплывающая панель у строки трека. */
+.playlist-menu {
+  position: fixed; z-index: 60; width: 236px;
+  display: flex; flex-direction: column; gap: 4px;
+  padding: 10px;
+  border: 1px solid var(--line-strong); border-radius: 12px;
+  background: var(--surface-raised);
+  box-shadow: 0 18px 44px rgba(0,0,0,.5);
+}
+.playlist-menu-title { color: var(--subtle); font-size: 8px; font-weight: 750; letter-spacing: .11em; }
+.playlist-menu-items { display: flex; flex-direction: column; gap: 2px; max-height: 240px; overflow-y: auto; scrollbar-width: thin; }
+.playlist-menu-item {
+  min-height: 32px; display: flex; align-items: center; gap: 8px;
+  padding: 0 9px; border: 1px solid transparent; border-radius: 8px;
+  text-align: left; color: var(--muted); background: transparent; cursor: pointer;
+  transition: background .14s ease, color .14s ease, border-color .14s ease;
+}
+.playlist-menu-item:hover { color: var(--text); background: var(--btn-bg-hover); }
+.playlist-menu-item[aria-pressed="true"] { color: var(--text); background: var(--btn-bg); border-color: var(--line); }
+.playlist-menu-item-name { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+.playlist-menu-item-count { color: var(--subtle); font-size: 9px; font-variant-numeric: tabular-nums; }
+.playlist-menu-new {
+  min-height: 32px; margin-top: 4px; padding: 0 9px;
+  display: flex; align-items: center;
+  border: 1px solid var(--line); border-radius: 8px;
+  text-align: left; color: var(--muted); background: var(--btn-bg);
+  font-size: 10px; font-weight: 650; cursor: pointer;
+  transition: background .14s ease, color .14s ease, border-color .14s ease;
+}
+.playlist-menu-new:hover { color: var(--text); background: var(--btn-bg-hover); border-color: var(--btn-border-hover); }
+.playlist-menu-empty { margin: 2px 9px; color: var(--muted); font-size: 10px; }
 
 /* Download bar (topbar) */
 /* База 0 и рост: строка занимает всё свободное место, а статус не может
@@ -484,6 +571,16 @@ input[type="range"] { height: 4px; accent-color: #8e8f96; cursor: pointer; }
   color: var(--muted); font-size: 12px; line-height: 1.7;
   white-space: pre-line; overflow-wrap: anywhere;
 }
+/* Поле ввода диалога (название плейлиста): тот же вид, что поля настроек. */
+.app-dialog-field { display: grid; gap: 7px; margin: 0 0 22px; }
+.app-dialog-field-label { color: var(--subtle); font-size: 8px; font-weight: 750; letter-spacing: .11em; }
+.app-dialog-field-input {
+  width: 100%; height: 39px; padding: 0 11px;
+  border: 1px solid var(--line-strong); border-radius: 7px; outline: 0;
+  color: var(--text); background: var(--inset); font-size: 12px;
+  transition: border-color .15s ease, box-shadow .15s ease;
+}
+.app-dialog-field-input:focus { border-color: rgba(255,255,255,.42); box-shadow: 0 0 0 3px rgba(255,255,255,.08); }
 .app-dialog-actions {
   display: flex; justify-content: flex-end; gap: 9px;
   padding-top: 16px; border-top: 1px solid var(--line-soft);

@@ -79,13 +79,18 @@
         <div class="library-toolbar">
           <div class="library-toolbar-title">
             <span class="toolbar-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14M5 10h14M5 15h9M5 20h6"/></svg></span>
-            <b data-i18n="allTracks">Все треки</b>
+            <b id="library-title" data-i18n="allTracks">Все треки</b>
             <span class="track-count" id="track-count">0</span>
           </div>
           <div class="library-toolbar-actions">
+            <button id="create-playlist" class="secondary" type="button" data-i18n="newPlaylist">Создать плейлист</button>
+            <button id="rename-playlist" class="secondary" type="button" data-i18n="playlistRename" hidden>Переименовать</button>
+            <button id="delete-playlist" class="secondary" type="button" data-i18n="playlistDelete" hidden>Удалить плейлист</button>
             <button id="add-files" class="primary add-files" type="button" data-i18n="addFiles">Импортировать</button>
           </div>
         </div>
+
+        <div class="playlists-bar" id="playlists-bar" role="group" data-i18n-aria-label="playlists" aria-label="Плейлисты"></div>
 
         <div class="track-list" id="track-list">
           <div class="empty">
@@ -199,11 +204,21 @@
       <h2 id="app-dialog-title"></h2>
     </div>
     <p id="app-dialog-message" class="app-dialog-message"></p>
+    <div class="app-dialog-field" id="app-dialog-field" hidden>
+      <label class="app-dialog-field-label" for="app-dialog-input" data-i18n="playlistNameLabel">НАЗВАНИЕ</label>
+      <input id="app-dialog-input" class="app-dialog-field-input" type="text" spellcheck="false" autocomplete="off" maxlength="100">
+    </div>
     <div class="app-dialog-actions">
       <button id="app-dialog-cancel" class="secondary" type="button"></button>
       <button id="app-dialog-confirm" class="primary" type="button"></button>
     </div>
   </dialog>
+
+  <div class="playlist-menu hidden" id="playlist-menu" role="menu">
+    <b class="playlist-menu-title" data-i18n="addToPlaylist">Добавить в плейлист</b>
+    <div class="playlist-menu-items" id="playlist-menu-items"></div>
+    <button class="playlist-menu-new" id="playlist-menu-new" type="button" role="menuitem" data-i18n="playlistMenuNew">Новый плейлист…</button>
+  </div>
 
   <audio id="audio"></audio>
   <script src="i18n.js"></script>

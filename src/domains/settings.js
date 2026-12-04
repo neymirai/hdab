@@ -2,8 +2,9 @@
  * Домен настроек и хранилища.
  *
  * SQLite (sql.js) с миграцией схемы, профиль Discord (шифрование через
- * Windows safeStorage), язык интерфейса и треки библиотеки. Все мутации базы
- * сериализуются одной очередью, чтобы запись не пересекалась с чтением.
+ * Windows safeStorage), язык интерфейса, треки библиотеки и плейлисты.
+ * Все мутации базы сериализуются одной очередью, чтобы запись не
+ * пересекалась с чтением.
  */
 
 const { app } = require('electron');
@@ -68,7 +69,14 @@ function getLibraryAudioDirectory() {
   }
   return libraryAudioDirectory;
 }
-const SETTINGS_SCHEMA_VERSION = 5;
+// Версия 6 добавляет плейлисты: порядок треков живёт в отдельной таблице
+// членства, поэтому удаление трека из библиотеки не разрывает плейлисты.
+const SETTINGS_SCHEMA_VERSION = 6;
+// Пределы плейлистов: они же ограничивают и размер одного stored lists, и
+// размер IN (...) в проверке состава — 1000 заполнителей SQLite переваривает.
+const MAX_PLAYLIST_NAME_LENGTH = 100;
+const MAX_PLAYLIST_TRACKS = 1000;
+const MAX_PLAYLISTS = 200;
 
 function settingsDatabasePaths() {
   // База и библиотека живут в профиле пользователя — в той же папке, где
@@ -271,6 +279,27 @@ async function initializeSettingsDatabase() {
     });
   }
   settingsDb.run('CREATE INDEX IF NOT EXISTS idx_library_tracks_created ON library_tracks(created_at)');
+  // Version 6 adds playlists. Membership is a separate table: a playlist holds
+  // ordered track ids, and deleting a library track must remove it from every
+  // playlist without rewriting the playlists themselves.
+  settingsDb.run(`
+    CREATE TABLE IF NOT EXISTS playlists (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      position INTEGER NOT NULL DEFAULT 0
+    )
+  `);
+  settingsDb.run(`
+    CREATE TABLE IF NOT EXISTS playlist_tracks (
+      playlist_id TEXT NOT NULL,
+      track_id TEXT NOT NULL,
+      position INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (playlist_id, track_id)
+    )
+  `);
+  // Индекс по треку: удаление трека из библиотеки ищет его членство.
+  settingsDb.run('CREATE INDEX IF NOT EXISTS idx_playlist_tracks_track ON playlist_tracks(track_id)');
   settingsDb.run(`
     CREATE TABLE IF NOT EXISTS app_preferences (
       key TEXT PRIMARY KEY,
@@ -525,6 +554,189 @@ async function reorderLibraryTracks(orderedIds) {
   });
 }
 
+// --- Плейлисты -----------------------------------------------------------
+// Плейлист — упорядоченный список id треков библиотеки. Состав приходит из
+// интерфейса целиком (как порядок библиотеки): частичный список рассинхронизи-
+// ровал бы то, что видно, с тем, что в базе.
+
+function normalizePlaylistName(name) {
+  const cleaned = String(name ?? '').replace(/\s+/g, ' ').trim();
+  if (!cleaned) throw new Error('Введите название плейлиста.');
+  if (cleaned.length > MAX_PLAYLIST_NAME_LENGTH) {
+    throw new Error(`Название плейлиста до ${MAX_PLAYLIST_NAME_LENGTH} символов.`);
+  }
+  return cleaned;
+}
+
+function normalizePlaylistId(playlistId) {
+  const cleanId = String(playlistId || '').trim();
+  if (!cleanId || cleanId.length > 64) throw new Error('Некорректный идентификатор плейлиста.');
+  return cleanId;
+}
+
+function playlistExists(playlistId) {
+  const found = settingsDb.exec('SELECT 1 FROM playlists WHERE id = ? LIMIT 1', [playlistId]);
+  return Boolean(found.length && found[0].values.length);
+}
+
+function loadPlaylists() {
+  if (!settingsDb) throw new Error('База данных библиотеки ещё не готова.');
+  const rows = settingsDb.exec(`
+    SELECT id, name, created_at FROM playlists ORDER BY position ASC, rowid ASC
+  `);
+  const members = settingsDb.exec(`
+    SELECT playlist_id, track_id FROM playlist_tracks ORDER BY playlist_id ASC, position ASC
+  `);
+  const trackIdsByPlaylist = new Map();
+  for (const [playlistId, trackId] of (members[0]?.values || [])) {
+    if (!trackIdsByPlaylist.has(playlistId)) trackIdsByPlaylist.set(playlistId, []);
+    trackIdsByPlaylist.get(playlistId).push(String(trackId));
+  }
+  return (rows[0]?.values || []).map(row => {
+    const [id, name, createdAt] = row.map(String);
+    const trackIds = trackIdsByPlaylist.get(id) || [];
+    return { id, name, createdAt, trackCount: trackIds.length, trackIds };
+  });
+}
+
+async function createPlaylist(name) {
+  const cleanName = normalizePlaylistName(name);
+  return serializeSettingsMutation(async () => {
+    if (!settingsDb) throw new Error('База данных библиотеки ещё не готова.');
+    const existing = settingsDb.exec('SELECT COUNT(*) FROM playlists');
+    const count = Number(existing[0]?.values?.[0]?.[0]) || 0;
+    if (count >= MAX_PLAYLISTS) throw new Error(`Можно создать не более ${MAX_PLAYLISTS} плейлистов.`);
+    const nextPosition = settingsDb.exec('SELECT COALESCE(MAX(position), -1) + 1 FROM playlists');
+    const position = Number(nextPosition[0]?.values?.[0]?.[0]) || 0;
+
+    const playlist = {
+      id: randomUUID(),
+      name: cleanName,
+      createdAt: new Date().toISOString()
+    };
+    const previousDatabase = Buffer.from(settingsDb.export());
+    try {
+      settingsDb.run(
+        'INSERT INTO playlists (id, name, created_at, position) VALUES (?, ?, ?, ?)',
+        [playlist.id, playlist.name, playlist.createdAt, position]
+      );
+      await writeSettingsDatabase();
+    } catch (error) {
+      settingsDb.close();
+      settingsDb = new settingsSql.Database(new Uint8Array(previousDatabase));
+      throw error;
+    }
+    return { ...playlist, trackCount: 0, trackIds: [] };
+  });
+}
+
+async function renamePlaylist(playlistId, name) {
+  const cleanId = normalizePlaylistId(playlistId);
+  const cleanName = normalizePlaylistName(name);
+  return serializeSettingsMutation(async () => {
+    if (!settingsDb) throw new Error('База данных библиотеки ещё не готова.');
+    if (!playlistExists(cleanId)) throw new Error('Плейлист не найден.');
+
+    const previousDatabase = Buffer.from(settingsDb.export());
+    try {
+      settingsDb.run('UPDATE playlists SET name = ? WHERE id = ?', [cleanName, cleanId]);
+      await writeSettingsDatabase();
+    } catch (error) {
+      settingsDb.close();
+      settingsDb = new settingsSql.Database(new Uint8Array(previousDatabase));
+      throw error;
+    }
+    return { ok: true, id: cleanId, name: cleanName };
+  });
+}
+
+async function deletePlaylist(playlistId) {
+  const cleanId = normalizePlaylistId(playlistId);
+  return serializeSettingsMutation(async () => {
+    if (!settingsDb) throw new Error('База данных библиотеки ещё не готова.');
+    if (!playlistExists(cleanId)) {
+      return { ok: false, removed: false, message: 'Плейлист не найден.' };
+    }
+
+    const previousDatabase = Buffer.from(settingsDb.export());
+    let transactionOpen = false;
+    try {
+      settingsDb.run('BEGIN IMMEDIATE');
+      transactionOpen = true;
+      settingsDb.run('DELETE FROM playlist_tracks WHERE playlist_id = ?', [cleanId]);
+      settingsDb.run('DELETE FROM playlists WHERE id = ?', [cleanId]);
+      settingsDb.run('COMMIT');
+      transactionOpen = false;
+      await writeSettingsDatabase();
+    } catch (error) {
+      if (transactionOpen) {
+        try { settingsDb.run('ROLLBACK'); } catch {}
+      }
+      settingsDb.close();
+      settingsDb = new settingsSql.Database(new Uint8Array(previousDatabase));
+      throw error;
+    }
+    return { ok: true, removed: true };
+  });
+}
+
+// Сохраняет состав плейлиста целиком: пустой список допустим (плейлист
+// опустевает), но каждый непустой id обязан существовать в библиотеке —
+// посторонний id означает рассинхронизацию состояния интерфейса и базы.
+async function setPlaylistTracks(playlistId, trackIds) {
+  const cleanId = normalizePlaylistId(playlistId);
+  const ids = Array.isArray(trackIds)
+    ? trackIds.map(id => String(id || '').trim()).filter(id => id && id.length <= 64)
+    : [];
+  if (ids.length > MAX_PLAYLIST_TRACKS) {
+    throw new Error(`В плейлисте может быть не более ${MAX_PLAYLIST_TRACKS} треков.`);
+  }
+  if (new Set(ids).size !== ids.length) throw new Error('Список треков содержит повторы.');
+
+  return serializeSettingsMutation(async () => {
+    if (!settingsDb) throw new Error('База данных библиотеки ещё не готова.');
+    if (!playlistExists(cleanId)) throw new Error('Плейлист не найден.');
+
+    if (ids.length) {
+      const placeholders = ids.map(() => '?').join(',');
+      const known = settingsDb.exec(
+        `SELECT id FROM library_tracks WHERE id IN (${placeholders})`,
+        ids
+      );
+      const knownIds = new Set((known[0]?.values || []).map(row => String(row[0])));
+      if (knownIds.size !== ids.length) throw new Error('Список треков не совпадает с библиотекой.');
+    }
+
+    const previousDatabase = Buffer.from(settingsDb.export());
+    let transactionOpen = false;
+    try {
+      settingsDb.run('BEGIN IMMEDIATE');
+      transactionOpen = true;
+      settingsDb.run('DELETE FROM playlist_tracks WHERE playlist_id = ?', [cleanId]);
+      const statement = settingsDb.prepare(`
+        INSERT INTO playlist_tracks (playlist_id, track_id, position)
+        VALUES (?, ?, ?)
+      `);
+      try {
+        ids.forEach((trackId, index) => statement.run([cleanId, trackId, index]));
+      } finally {
+        statement.free();
+      }
+      settingsDb.run('COMMIT');
+      transactionOpen = false;
+      await writeSettingsDatabase();
+    } catch (error) {
+      if (transactionOpen) {
+        try { settingsDb.run('ROLLBACK'); } catch {}
+      }
+      settingsDb.close();
+      settingsDb = new settingsSql.Database(new Uint8Array(previousDatabase));
+      throw error;
+    }
+    return { ok: true, playlistId: cleanId, trackIds: ids };
+  });
+}
+
 function isPathInside(parentDirectory, candidatePath) {
   const root = path.resolve(parentDirectory);
   const candidate = path.resolve(candidatePath);
@@ -564,10 +776,21 @@ async function removeLibraryTrack(trackId) {
   if (!record) return { ok: false, removed: false, message: 'Трек уже отсутствует в библиотеке.' };
 
   const previousDatabase = Buffer.from(settingsDb.export());
+  let transactionOpen = false;
   try {
+    settingsDb.run('BEGIN IMMEDIATE');
+    transactionOpen = true;
+    // Трек уходит из всех плейлистов тем же коммитом: рассинхрон состав
+    // означал бы id в плейлисте без трека в библиотеке.
+    settingsDb.run('DELETE FROM playlist_tracks WHERE track_id = ?', [cleanId]);
     settingsDb.run('DELETE FROM library_tracks WHERE id = ?', [cleanId]);
+    settingsDb.run('COMMIT');
+    transactionOpen = false;
     await writeSettingsDatabase();
   } catch (error) {
+    if (transactionOpen) {
+      try { settingsDb.run('ROLLBACK'); } catch {}
+    }
     settingsDb.close();
     settingsDb = new settingsSql.Database(new Uint8Array(previousDatabase));
     throw error;
@@ -839,6 +1062,9 @@ async function loadDiscordProfile() {
 module.exports = {
   setShutdownGuard,
   SETTINGS_SCHEMA_VERSION,
+  MAX_PLAYLIST_NAME_LENGTH,
+  MAX_PLAYLIST_TRACKS,
+  MAX_PLAYLISTS,
   settingsDatabasePaths,
   initializeSettingsDatabase,
   migrateManagedLibraryFiles,
@@ -869,6 +1095,11 @@ module.exports = {
   safeRemoveManagedLibraryFile,
   removeLibraryTrack,
   reorderLibraryTracks,
+  loadPlaylists,
+  createPlaylist,
+  renamePlaylist,
+  deletePlaylist,
+  setPlaylistTracks,
   loadUiLanguage,
   saveUiLanguage
 };

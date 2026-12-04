@@ -33,6 +33,8 @@ const EXPECTED_SUITES = [
   'test-opus-prebuild.cjs',
   'test-opus-recovery.cjs',
   'test-pcm-backpressure.cjs',
+  'test-playlists.cjs',
+  'test-playlists-ui.cjs',
   'test-pcm-worklet.cjs',
   'test-settings-schema.cjs',
   'test-token-storage.cjs',

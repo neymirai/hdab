@@ -19,6 +19,7 @@ const root = path.resolve(__dirname, '..', '..');
 process.env.HDAB_DISABLE_COMPONENT_UPDATES = '1';
 const APP_CHANNELS = [
   'files:pick', 'files:import-dropped', 'library:load', 'library:remove', 'library:reorder',
+  'playlists:load', 'playlists:create', 'playlists:rename', 'playlists:delete', 'playlists:set-tracks',
   'audio-capture:start-browser', 'audio-capture:stop-browser', 'audio-capture:set-browser-volume',
   'ytdlp:download',
   'app:info',
@@ -288,6 +289,59 @@ test('the library reads back empty and refuses a mismatched reorder', async () =
     app.handlers.get('library:reorder')({ sender: window.webContents }, ['ghost-id']),
     /не совпадает/
   );
+});
+
+test('playlists round-trip through the database and drop vanished tracks', async () => {
+  const app = loadApplication();
+  const window = await settleStartup(app);
+  const load = app.handlers.get('playlists:load');
+  const create = app.handlers.get('playlists:create');
+  const rename = app.handlers.get('playlists:rename');
+  const setTracks = app.handlers.get('playlists:set-tracks');
+  const removePlaylist = app.handlers.get('playlists:delete');
+
+  const created = await create({ sender: window.webContents }, 'Вечернее');
+  assert.equal(created.name, 'Вечернее');
+  assert.deepEqual(created.trackIds, []);
+
+  const renamed = await rename({ sender: window.webContents }, created.id, 'Новое имя');
+  assert.deepEqual(renamed, { ok: true, id: created.id, name: 'Новое имя' });
+
+  // Пустой плейлист читается обратно: состав и счётчик согласованы.
+  let state = await load({ sender: window.webContents });
+  assert.equal(state.ok, true);
+  assert.equal(state.playlists.length, 1);
+  assert.deepEqual(state.playlists[0].trackIds, []);
+  assert.equal(state.playlists[0].trackCount, 0);
+  assert.equal(state.playlists[0].name, 'Новое имя');
+
+  // Состав принимается только из библиотеки: чужой id — отказ.
+  await assert.rejects(
+    setTracks({ sender: window.webContents }, created.id, ['ghost-track']),
+    /не совпадает/
+  );
+  await assert.rejects(
+    setTracks({ sender: window.webContents }, created.id, ['a', 'a']),
+    /повторы/
+  );
+  // Пустой состав — легальная операция: плейлист опустевает.
+  const cleared = await setTracks({ sender: window.webContents }, created.id, []);
+  assert.deepEqual(cleared, { ok: true, playlistId: created.id, trackIds: [] });
+
+  await assert.rejects(
+    rename({ sender: window.webContents }, created.id, '   '),
+    /название/i
+  );
+  // Несуществующий плейлист — отчёт об отказе, а не ошибка: интерфейсу не на
+  // что показывать диалог «сбой».
+  const missing = await removePlaylist({ sender: window.webContents }, 'no-such-playlist');
+  assert.equal(missing.ok, false);
+  assert.equal(missing.removed, false);
+
+  const deleted = await removePlaylist({ sender: window.webContents }, created.id);
+  assert.deepEqual(deleted, { ok: true, removed: true });
+  state = await load({ sender: window.webContents });
+  assert.deepEqual(state.playlists, []);
 });
 
 test('the interface language round-trips through the database', async () => {

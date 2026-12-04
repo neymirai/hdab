@@ -36,6 +36,7 @@ function harness() {
       node.isConnected = true;
       node.style = {};
       node.focus = () => { documentStub.activeElement = node; focused.push(node); };
+      node.click = () => node.emit('click');
       node.showModal = () => { modalShown += 1; };
       node.close = () => { modalClosed += 1; };
       node.getBoundingClientRect = () => ({ top: 0, left: 0, right: 400, bottom: 300 });
@@ -65,12 +66,16 @@ function harness() {
   const dialog = () => element('app-dialog');
   const cancelButton = () => element('app-dialog-cancel');
   const confirmButton = () => element('app-dialog-confirm');
+  const inputField = () => element('app-dialog-field');
+  const inputBox = () => element('app-dialog-input');
 
   return {
     run,
     dialog,
     cancelButton,
     confirmButton,
+    inputField,
+    inputBox,
     document: documentStub,
     focused,
     modalShown: () => modalShown,
@@ -79,6 +84,10 @@ function harness() {
     // смене языка, поэтому renderAppDialog зовёт options.message().
     openAlert: () => run("showAppAlert(() => 'Что-то пошло не так')"),
     openConfirm: () => run("showAppDialog({ message: () => 'Удалить трек?', confirm: true })"),
+    // Диалог ввода имени (плейлист): возвращает строку вместо true.
+    openPrompt: () => run(
+      "showAppDialog({ titleKey: 'playlistCreateTitle', message: () => 'Подсказка', input: { value: '', placeholderKey: 'playlistNamePlaceholder' } })"
+    ),
     pressTab: ({ shiftKey = false } = {}) => {
       let prevented = false;
       dialog().emit('keydown', { key: 'Tab', shiftKey, preventDefault: () => { prevented = true; } });
@@ -168,4 +177,59 @@ test('dialogs queue instead of stealing each other', async () => {
   assert.equal(h.modalShown(), 2, 'the queued dialog opens after the first closes');
   h.dialog().emit('cancel', { preventDefault() {} });
   assert.equal(await second, false);
+});
+
+// --- Диалог ввода имени (название плейлиста) ---
+
+test('an input dialog shows the field and focuses it', () => {
+  const h = harness();
+  const confirmed = h.openPrompt();
+  assert.equal(h.inputField().hidden, false, 'the field appears');
+  assert.equal(h.inputBox().value, '', 'the field starts with the given value');
+  assert.equal(h.focused.at(-1), h.inputBox(), 'typing starts immediately');
+  assert.equal(h.confirmButton().textContent, 'dialogOk', 'an input dialog confirms like an alert');
+  h.cancelButton().emit('click');
+  return confirmed;
+});
+
+test('confirming an input dialog resolves the typed value', async () => {
+  const h = harness();
+  const confirmed = h.openPrompt();
+  h.inputBox().value = '  Вечернее  ';
+  h.confirmButton().emit('click');
+  assert.equal(await confirmed, 'Вечернее', 'the name is trimmed');
+  // Поле скрывается вместе с закрытым диалогом: следующее открытие
+  // перерисует его через renderAppDialog.
+  assert.equal(h.modalClosed(), 1, 'the dialog closes with the value');
+});
+
+test('an empty name keeps the dialog open', () => {
+  const h = harness();
+  const confirmed = h.openPrompt();
+  h.inputBox().value = '   ';
+  h.confirmButton().emit('click');
+  assert.equal(h.modalClosed(), 0, 'an empty name must not create anything');
+  assert.equal(h.focused.at(-1), h.inputBox(), 'focus returns to the field');
+  h.cancelButton().emit('click');
+  return confirmed;
+});
+
+test('Enter in the field confirms the dialog', async () => {
+  const h = harness();
+  const confirmed = h.openPrompt();
+  h.inputBox().value = 'Новое';
+  h.inputBox().emit('keydown', { key: 'Enter', preventDefault() {} });
+  assert.equal(await confirmed, 'Новое');
+});
+
+test('the focus cycle includes the input field', () => {
+  const h = harness();
+  const confirmed = h.openPrompt();
+  // Tab с последней кнопки уходит на поле ввода, а не на страницу.
+  h.confirmButton().focus();
+  const prevented = h.pressTab();
+  assert.equal(prevented, true);
+  assert.equal(h.focused.at(-1), h.inputBox());
+  h.cancelButton().emit('click');
+  return confirmed;
 });

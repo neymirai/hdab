@@ -35,6 +35,15 @@ let current = -1;
 let currentSubtitleKey = 'playerChoose';
 let libraryReadyPromise = Promise.resolve();
 let libraryDragDepth = 0;
+// Плейлисты библиотеки: activePlaylistId === null означает вид «Все треки».
+// Плейлист хранит упорядоченные id треков — файлы остаются в библиотеке.
+let playlists = [];
+let activePlaylistId = null;
+const playlistsBar = document.getElementById('playlists-bar');
+const libraryTitle = document.getElementById('library-title');
+const createPlaylistButton = document.getElementById('create-playlist');
+const renamePlaylistButton = document.getElementById('rename-playlist');
+const deletePlaylistButton = document.getElementById('delete-playlist');
 
 // Вкладки встроенного браузера. Изначально вкладок нет: все, включая первую,
 // создаются кнопкой «Новая вкладка». Звук всех вкладок смешивается в Discord.
@@ -118,17 +127,27 @@ function renderUpdates() {
 const appDialog = document.getElementById('app-dialog');
 const dialogCancel = document.getElementById('app-dialog-cancel');
 const dialogConfirm = document.getElementById('app-dialog-confirm');
+// Поле ввода диалога: у алертов и подтверждений его не видно, диалог
+// названия плейлиста открывает и ведёт подтверждение через него.
+const dialogField = document.getElementById('app-dialog-field');
+const dialogInput = document.getElementById('app-dialog-input');
 const dialogQueue = [];
 let activeDialog = null;
 
 function renderAppDialog() {
   if (!activeDialog) return;
   const { options } = activeDialog;
-  document.getElementById('app-dialog-title').textContent = t(options.confirm ? 'confirmDeleteTitle' : 'dialogErrorTitle');
+  document.getElementById('app-dialog-title').textContent = t(options.titleKey || (options.confirm ? 'confirmDeleteTitle' : 'dialogErrorTitle'));
   document.getElementById('app-dialog-message').textContent = options.message();
   dialogCancel.textContent = t('dialogCancel');
   dialogCancel.hidden = !options.confirm;
   dialogConfirm.textContent = t(options.confirm ? 'delete' : 'dialogOk');
+  const withInput = Boolean(options.input);
+  dialogField.hidden = !withInput;
+  if (withInput) {
+    dialogInput.value = options.input?.value || '';
+    dialogInput.placeholder = t(options.input?.placeholderKey || 'playlistNamePlaceholder');
+  }
 }
 
 function openNextDialog() {
@@ -137,7 +156,10 @@ function openNextDialog() {
   activeDialog.previousFocus = document.activeElement;
   renderAppDialog();
   appDialog.showModal();
-  (activeDialog.options.confirm ? dialogCancel : dialogConfirm).focus();
+  // Фокус в поле, когда оно есть: подтверждение именуемого действия должно
+  // начинаться с ввода имени, а не с кнопки.
+  if (activeDialog.options.input) dialogInput.focus();
+  else (activeDialog.options.confirm ? dialogCancel : dialogConfirm).focus();
 }
 
 function showAppDialog(options) {
@@ -153,16 +175,40 @@ function showAppAlert(message) {
 
 function closeAppDialog(confirmed) {
   if (!activeDialog) return;
+  // Диалог с полем не подтверждается пустым именем: иначе «ОК» создал бы
+  // безымянный плейлист, а переименование — стёрло бы название.
+  if (confirmed && activeDialog.options.input && !dialogInput.value.trim()) {
+    dialogInput.focus();
+    return;
+  }
   const finished = activeDialog;
+  const value = confirmed && finished.options.input
+    ? dialogInput.value.trim()
+    : confirmed;
   activeDialog = null;
   appDialog.close();
   if (finished.previousFocus?.isConnected) finished.previousFocus.focus();
-  finished.resolve(confirmed);
+  finished.resolve(value);
   openNextDialog();
+}
+
+// Диалог ввода имени: возвращает строку или false при отмене.
+function showAppPrompt({ titleKey, value = '' }) {
+  return showAppDialog({
+    titleKey,
+    message: () => t('playlistDialogHint'),
+    input: { value, placeholderKey: 'playlistNamePlaceholder' }
+  });
 }
 
 dialogCancel.addEventListener('click', () => closeAppDialog(false));
 dialogConfirm.addEventListener('click', () => closeAppDialog(true));
+// Enter в поле ввода подтверждает диалог, как.click по главной кнопке.
+dialogInput.addEventListener('keydown', event => {
+  if (event.key !== 'Enter') return;
+  event.preventDefault();
+  dialogConfirm.click();
+});
 appDialog.addEventListener('cancel', event => {
   event.preventDefault();
   closeAppDialog(false);
@@ -186,7 +232,13 @@ appDialog.addEventListener('click', event => {
 // и активируется. Зацикливаем фокус между видимыми кнопками диалога.
 appDialog.addEventListener('keydown', event => {
   if (event.key !== 'Tab') return;
-  const focusable = [dialogCancel, dialogConfirm].filter(button => button && !button.hidden);
+  // Поле скрыто вместе с обёрткой (свойства hidden у самого input нет),
+  // поэтому видимость в цикле уточняется отдельно.
+  const focusable = [dialogInput, dialogCancel, dialogConfirm].filter(button => {
+    if (!button || button.hidden) return false;
+    if (button === dialogInput) return !dialogField.hidden;
+    return true;
+  });
   if (!focusable.length) return;
   const first = focusable[0];
   const last = focusable[focusable.length - 1];
@@ -343,6 +395,231 @@ function setPlayerSubtitle(key) {
   document.getElementById('track-subtitle').textContent = t(key);
 }
 
+// --- Плейлисты -----------------------------------------------------------
+// Вид списка: вся библиотека либо состав выбранного плейлиста. Порядок
+// плейлиста — порядок его id, поэтому при отсутствии расхождений индексы
+// видимого списка совпадают с индексами trackIds.
+
+function activePlaylist() {
+  return activePlaylistId ? playlists.find(item => item.id === activePlaylistId) || null : null;
+}
+
+function visibleTracks() {
+  const playlist = activePlaylist();
+  if (!playlist) return tracks;
+  const byId = new Map(tracks.map(track => [track.id, track]));
+  return playlist.trackIds.map(id => byId.get(id)).filter(Boolean);
+}
+
+// Полоса чипов, заголовок панели, счётчик и кнопки переименования/удаления:
+// всё, что зависит от выбранного плейлиста, рисуется одним проходом.
+function renderPlaylists() {
+  const playlist = activePlaylist();
+  if (libraryTitle) libraryTitle.textContent = playlist ? playlist.name : t('allTracks');
+  const count = document.getElementById('track-count');
+  if (count) count.textContent = String(visibleTracks().length);
+  if (renamePlaylistButton) renamePlaylistButton.hidden = !playlist;
+  if (deletePlaylistButton) deletePlaylistButton.hidden = !playlist;
+  if (!playlistsBar) return;
+
+  playlistsBar.replaceChildren();
+  const allChip = document.createElement('button');
+  allChip.type = 'button';
+  allChip.className = `playlist-chip${playlist ? '' : ' active'}`;
+  allChip.dataset.playlistChip = 'all';
+  allChip.setAttribute('aria-pressed', String(!playlist));
+  allChip.append(
+    chipText(t('allTracks'), 'playlist-chip-name'),
+    chipText(String(tracks.length), 'playlist-chip-count')
+  );
+  playlistsBar.appendChild(allChip);
+
+  for (const item of playlists) {
+    const chip = document.createElement('div');
+    chip.className = `playlist-chip${item.id === activePlaylistId ? ' active' : ''}`;
+    chip.dataset.playlistChip = item.id;
+    const selectButton = document.createElement('button');
+    selectButton.type = 'button';
+    selectButton.dataset.playlistSelect = item.id;
+    selectButton.setAttribute('aria-pressed', String(item.id === activePlaylistId));
+    selectButton.append(
+      chipText(item.name, 'playlist-chip-name'),
+      chipText(String(item.trackCount), 'playlist-chip-count')
+    );
+    const removeButton = document.createElement('button');
+    removeButton.type = 'button';
+    removeButton.className = 'playlist-chip-remove';
+    removeButton.dataset.removePlaylist = item.id;
+    removeButton.title = t('playlistDelete');
+    removeButton.setAttribute('aria-label', t('playlistDelete'));
+    removeButton.insertAdjacentHTML('beforeend', '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"/></svg>');
+    chip.append(selectButton, removeButton);
+    playlistsBar.appendChild(chip);
+  }
+}
+
+function chipText(text, className) {
+  const element = document.createElement('span');
+  element.className = className;
+  element.textContent = text;
+  return element;
+}
+
+function selectPlaylist(playlistId) {
+  // Играющий трек остаётся играющим: current пересчитывается по id в новом виде.
+  const playingId = current >= 0 ? visibleTracks()[current]?.id : null;
+  activePlaylistId = playlistId && playlists.some(item => item.id === playlistId) ? playlistId : null;
+  current = playingId ? visibleTracks().findIndex(track => track.id === playingId) : -1;
+  renderPlaylists();
+  renderTracks();
+}
+
+async function createPlaylistWithPrompt(initialTrackId = null) {
+  const name = await showAppPrompt({ titleKey: 'playlistCreateTitle' });
+  if (!name) return null;
+  try {
+    const playlist = await window.hdab.createPlaylist(name);
+    // Созданный плейлист открывается: владелец сразу видит, куда добавлять.
+    playlists.push(playlist);
+    if (initialTrackId) {
+      const result = await window.hdab.setPlaylistTracks(playlist.id, [initialTrackId]);
+      playlist.trackIds = result?.trackIds || [initialTrackId];
+      playlist.trackCount = playlist.trackIds.length;
+    }
+    activePlaylistId = playlist.id;
+    current = -1;
+    renderPlaylists();
+    renderTracks();
+    return playlist;
+  } catch (error) {
+    console.error('Unable to create the playlist:', error);
+    await showAppAlert(() => t('playlistCreateFailed', { error: i18n.runtimeMessage(error.message || String(error)) }));
+    return null;
+  }
+}
+
+async function renameActivePlaylist() {
+  const playlist = activePlaylist();
+  if (!playlist) return;
+  const name = await showAppPrompt({ titleKey: 'playlistRenameTitle', value: playlist.name });
+  if (!name) return;
+  try {
+    const result = await window.hdab.renamePlaylist(playlist.id, name);
+    playlist.name = result?.name || name;
+    renderPlaylists();
+    renderTracks();
+  } catch (error) {
+    console.error('Unable to rename the playlist:', error);
+    await showAppAlert(() => t('playlistRenameFailed', { error: i18n.runtimeMessage(error.message || String(error)) }));
+  }
+}
+
+async function deletePlaylistById(playlistId) {
+  const playlist = playlists.find(item => item.id === playlistId);
+  if (!playlist) return;
+  const confirmed = await showAppDialog({
+    confirm: true,
+    titleKey: 'confirmDeletePlaylistTitle',
+    message: () => t('confirmDeletePlaylist', { name: playlist.name })
+  });
+  if (!confirmed) return;
+  try {
+    const result = await window.hdab.deletePlaylist(playlistId);
+    if (!result?.removed) throw new Error(result?.message || t('playlistDeleteRejected'));
+    playlists = playlists.filter(item => item.id !== playlistId);
+    if (activePlaylistId === playlistId) selectPlaylist(null);
+    else renderPlaylists();
+    renderTracks();
+  } catch (error) {
+    console.error('Unable to delete the playlist:', error);
+    await showAppAlert(() => t('playlistDeleteFailed', { error: i18n.runtimeMessage(error.message || String(error)) }));
+  }
+}
+
+// Меню «Добавить в плейлист»: одна панель на все строки, точка привязки —
+// кнопка «+» трека. Закрывается кликом вне, Escape и выбором действия.
+const playlistMenu = document.getElementById('playlist-menu');
+const playlistMenuItems = document.getElementById('playlist-menu-items');
+let playlistMenuTrackId = null;
+let playlistMenuAnchor = null;
+
+function closePlaylistMenu() {
+  // Меню скрывается классом .hidden (display: none !important): атрибут
+  // hidden CSS-правило не трогает, и меню оставалось бы невидимым, но
+  // присутствующим в дереве.
+  if (playlistMenu.classList.contains('hidden')) return;
+  playlistMenu.classList.add('hidden');
+  playlistMenuTrackId = null;
+  playlistMenuAnchor = null;
+}
+
+function renderPlaylistMenuItems() {
+  playlistMenuItems.replaceChildren();
+  if (!playlists.length) {
+    const empty = document.createElement('p');
+    empty.className = 'playlist-menu-empty';
+    empty.textContent = t('playlistMenuEmpty');
+    playlistMenuItems.appendChild(empty);
+    return;
+  }
+  for (const playlist of playlists) {
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = 'playlist-menu-item';
+    item.setAttribute('role', 'menuitem');
+    item.dataset.playlistItem = playlist.id;
+    item.setAttribute('aria-pressed', String(playlist.trackIds.includes(playlistMenuTrackId)));
+    const name = document.createElement('span');
+    name.className = 'playlist-menu-item-name';
+    name.textContent = playlist.name;
+    const count = document.createElement('span');
+    count.className = 'playlist-menu-item-count';
+    count.textContent = String(playlist.trackIds.length);
+    item.append(name, count);
+    playlistMenuItems.appendChild(item);
+  }
+}
+
+function openPlaylistMenu(trackId, anchor) {
+  // Повторный клик по той же кнопке закрывает меню.
+  if (!playlistMenu.classList.contains('hidden') && playlistMenuAnchor === anchor) {
+    closePlaylistMenu();
+    return;
+  }
+  playlistMenuTrackId = trackId;
+  playlistMenuAnchor = anchor;
+  renderPlaylistMenuItems();
+  playlistMenu.classList.remove('hidden');
+  const rect = anchor.getBoundingClientRect();
+  const bounds = playlistMenu.getBoundingClientRect();
+  const left = Math.min(Math.max(8, rect.left), window.innerWidth - bounds.width - 8);
+  const top = Math.min(Math.max(8, rect.bottom + 6), window.innerHeight - bounds.height - 8);
+  playlistMenu.style.left = `${Math.max(8, left)}px`;
+  playlistMenu.style.top = `${Math.max(8, top)}px`;
+}
+
+// Состав пишется целиком: toggle пересобирает список id и сохраняет его,
+// поэтому частичная запись невозможна по построению.
+async function toggleTrackInPlaylist(trackId, playlistId) {
+  const playlist = playlists.find(item => item.id === playlistId);
+  if (!playlist || !trackId) return;
+  const nextIds = playlist.trackIds.includes(trackId)
+    ? playlist.trackIds.filter(id => id !== trackId)
+    : [...playlist.trackIds, trackId];
+  try {
+    const result = await window.hdab.setPlaylistTracks(playlistId, nextIds);
+    if (!result?.ok) throw new Error(t('playlistSaveRejected'));
+    playlist.trackIds = result.trackIds || nextIds;
+    playlist.trackCount = playlist.trackIds.length;
+    closePlaylistMenu();
+    renderPlaylists();
+    renderTracks();
+  } catch (error) {
+    console.error('Unable to save the playlist contents:', error);
+    await showAppAlert(() => t('playlistSaveFailed', { error: i18n.runtimeMessage(error.message || String(error)) }));
+  }
+}
+
 
 function setConnectionStatus(status, rawMessage = '') {
   discordStatus = status || 'disconnected';
@@ -372,18 +649,20 @@ function setConnectionStatus(status, rawMessage = '') {
 
 function refreshDynamicText() {
   renderAppDialog();
+  renderPlaylists();
   renderTracks();
   const tokenInput = document.getElementById('bot-token');
   if (tokenInput) tokenInput.placeholder = t(savedDiscordTokenExists ? 'savedTokenPlaceholder' : 'tokenPlaceholder');
-  if (current < 0 || current >= tracks.length) {
+  const view = visibleTracks();
+  if (current < 0 || current >= view.length) {
     document.getElementById('track-name').textContent = t('playerNothing');
     setPlayerSubtitle('playerChoose');
   } else {
-    document.getElementById('track-name').textContent = tracks[current].name;
+    document.getElementById('track-name').textContent = view[current].name;
     if (currentSubtitleKey) {
       document.getElementById('track-subtitle').textContent = t(currentSubtitleKey);
     } else {
-      currentSubtitleKey = tracks[current].extractedFromVideo ? 'audioExtractedSubtitle' : 'localLibrarySubtitle';
+      currentSubtitleKey = view[current].extractedFromVideo ? 'audioExtractedSubtitle' : 'localLibrarySubtitle';
       document.getElementById('track-subtitle').textContent = t(currentSubtitleKey);
     }
   }
@@ -422,13 +701,21 @@ function escapeHtml(value) {
 }
 
 function renderTracks() {
+  const playlist = activePlaylist();
+  const view = visibleTracks();
   const count = document.getElementById('track-count');
-  if (count) count.textContent = String(tracks.length);
-  if (!tracks.length) {
-    list.innerHTML = `<div class="empty"><div class="empty-icon">♫</div><b>${escapeHtml(t('libraryEmpty'))}</b><span>${escapeHtml(t('emptyLibraryHint'))}</span></div>`;
+  if (count) count.textContent = String(view.length);
+  if (!view.length) {
+    // В плейлисте пусто — это не «библиотека пуста»: состава ещё нет.
+    const empty = playlist
+      ? t('playlistEmpty')
+      : t('libraryEmpty');
+    const hint = playlist ? t('emptyPlaylistHint') : t('emptyLibraryHint');
+    list.innerHTML = `<div class="empty"><div class="empty-icon">♫</div><b>${escapeHtml(empty)}</b><span>${escapeHtml(hint)}</span></div>`;
     return;
   }
-  list.innerHTML = tracks.map((track, index) => {
+  const inActivePlaylist = trackId => Boolean(playlist?.trackIds.includes(trackId));
+  list.innerHTML = view.map((track, index) => {
     const sourceLabel = !track.available
       ? t('fileMissing')
       : (track.extractedFromVideo ? t('extractedAudio') : t('localFile'));
@@ -436,6 +723,7 @@ function renderTracks() {
       <span class="track-num">${String(index + 1).padStart(2, '0')}</span>
       <span class="track-title">${escapeHtml(track.name)}</span>
       <small>${escapeHtml(sourceLabel)}</small>
+      <button class="track-playlist-add" type="button" data-add-track="${escapeHtml(track.id)}" aria-pressed="${inActivePlaylist(track.id)}" title="${escapeHtml(t('addToPlaylist'))}" aria-label="${escapeHtml(t('addToPlaylist'))}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
       <button class="track-remove" type="button" data-remove-track="${escapeHtml(track.id)}" title="${escapeHtml(t('removeFromLibrary'))}" aria-label="${escapeHtml(t('removeTrackAria', { name: track.name }))}">${escapeHtml(t('delete'))}</button>
     </div>`;
   }).join('');
@@ -869,6 +1157,7 @@ async function runMediaImport(importAction, initialButtonKey) {
         available: file.available !== false
       });
     }
+    renderPlaylists();
     renderTracks();
 
     if (result.errors?.length) {
@@ -889,11 +1178,25 @@ addFilesButton.addEventListener('click', () =>
 
 async function restoreLibrary() {
   try {
-    const result = await window.hdab.loadLibrary();
-    tracks = (result.tracks || []).map(track => ({
+    const [library, playlistsResult] = await Promise.all([
+      window.hdab.loadLibrary(),
+      window.hdab.loadPlaylists()
+    ]);
+    tracks = (library.tracks || []).map(track => ({
       ...track,
       url: toFileUrl(track.path)
     }));
+    // Состав плейлиста приводим к библиотеке: id без трека (база прошлой
+    // версии, сбой каскада) не должен появляться в списке.
+    const libraryIds = new Set(tracks.map(track => track.id));
+    playlists = (playlistsResult.playlists || []).map(playlist => {
+      const trackIds = (playlist.trackIds || []).filter(id => libraryIds.has(id));
+      return { ...playlist, trackIds, trackCount: trackIds.length };
+    });
+    if (activePlaylistId && !playlists.some(playlist => playlist.id === activePlaylistId)) {
+      activePlaylistId = null;
+    }
+    renderPlaylists();
     renderTracks();
   } catch (error) {
     console.error('Unable to restore library:', error);
@@ -912,7 +1215,9 @@ async function removeTrackById(trackId) {
   const index = tracks.findIndex(item => item.id === trackId);
   if (index < 0) return;
 
-  const wasCurrent = current === index;
+  // current — индекс видимого списка: он же позиция трека в плейлисте.
+  const view = visibleTracks();
+  const wasCurrent = view[current]?.id === trackId;
   if (wasCurrent) {
     audio.pause();
     audio.removeAttribute('src');
@@ -922,17 +1227,26 @@ async function removeTrackById(trackId) {
     document.getElementById('track-name').textContent = t('playerNothing');
     setPlayerSubtitle('playerChoose');
   }
+  const viewIndex = view.findIndex(item => item.id === trackId);
 
   try {
     const result = await window.hdab.removeLibraryTrack(trackId);
     if (!result?.removed) throw new Error(result?.message || t('removeTrackRejected'));
     tracks.splice(index, 1);
-    if (!wasCurrent && index < current) current -= 1;
+    // База каскадом убирает трек из плейлистов: состояние интерфейса должно
+    // сделать то же, иначе счётчик чипа расходился бы с составом.
+    for (const playlist of playlists) {
+      const memberIndex = playlist.trackIds.indexOf(trackId);
+      if (memberIndex >= 0) playlist.trackIds.splice(memberIndex, 1);
+      playlist.trackCount = playlist.trackIds.length;
+    }
+    if (!wasCurrent && viewIndex >= 0 && viewIndex < current) current -= 1;
+    renderPlaylists();
     renderTracks();
   } catch (error) {
     console.error('Unable to remove library track:', error);
     await showAppAlert(() => t('deleteTrackFailed', { error: i18n.runtimeMessage(error.message || String(error)) }));
-    if (wasCurrent) await playIndex(index);
+    if (wasCurrent) await playIndex(viewIndex);
   }
 }
 
@@ -983,6 +1297,13 @@ window.addEventListener('dragend', () => {
 });
 
 list.addEventListener('click', event => {
+  const addButton = event.target.closest('[data-add-track]');
+  if (addButton) {
+    event.preventDefault();
+    event.stopPropagation();
+    openPlaylistMenu(addButton.dataset.addTrack, addButton);
+    return;
+  }
   const removeButton = event.target.closest('[data-remove-track]');
   if (removeButton) {
     event.preventDefault();
@@ -992,6 +1313,55 @@ list.addEventListener('click', event => {
   }
   const row = event.target.closest('.track');
   if (row) playIndex(Number(row.dataset.index));
+});
+
+// Плейлисты: чипы, кнопки панели и меню состава.
+playlistsBar.addEventListener('click', event => {
+  const removeButton = event.target.closest('[data-remove-playlist]');
+  if (removeButton) {
+    event.preventDefault();
+    event.stopPropagation();
+    deletePlaylistById(removeButton.dataset.removePlaylist);
+    return;
+  }
+  const selectButton = event.target.closest('[data-playlist-select]');
+  if (selectButton) {
+    selectPlaylist(selectButton.dataset.playlistSelect);
+    return;
+  }
+  const allChip = event.target.closest('[data-playlist-chip="all"]');
+  if (allChip) selectPlaylist(null);
+});
+
+createPlaylistButton.addEventListener('click', () => createPlaylistWithPrompt());
+renamePlaylistButton.addEventListener('click', renameActivePlaylist);
+deletePlaylistButton.addEventListener('click', () => {
+  const playlist = activePlaylist();
+  if (playlist) deletePlaylistById(playlist.id);
+});
+
+document.getElementById('playlist-menu-new').addEventListener('click', async () => {
+  const trackId = playlistMenuTrackId;
+  closePlaylistMenu();
+  await createPlaylistWithPrompt(trackId);
+});
+
+playlistMenuItems.addEventListener('click', event => {
+  const item = event.target.closest('[data-playlist-item]');
+  if (!item || !playlistMenuTrackId) return;
+  toggleTrackInPlaylist(playlistMenuTrackId, item.dataset.playlistItem);
+});
+
+// Клик вне меню закрывает его; клик по кнопке «+» открывает его заново —
+// на этом же клике меню закрываться не должно.
+document.addEventListener('pointerdown', event => {
+  if (playlistMenu.classList.contains('hidden')) return;
+  if (playlistMenu.contains(event.target)) return;
+  if (event.target.closest?.('[data-add-track]')) return;
+  closePlaylistMenu();
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape') closePlaylistMenu();
 });
 
 // Порядок треков меняется перетаскиванием, как у вкладок браузера. Строки
@@ -1053,40 +1423,52 @@ list.addEventListener('dragend', () => {
 });
 
 // Меняет порядок в модели, таблицах и в базе. Выбранный трек следует за собой:
-// иначе после перестановки играл бы другой трек.
+// иначе после перестановки играл бы другой трек. В виде плейлиста порядок
+// сохраняется в его составе, а не в библиотеке: сами треки не движутся.
 async function reorderTracks(from, to, placeAfter) {
-  if (from === to || from < 0 || to < 0 || from >= tracks.length || to >= tracks.length) return;
-  const movedId = tracks[from].id;
-  const [moved] = tracks.splice(from, 1);
+  const view = visibleTracks();
+  if (from === to || from < 0 || to < 0 || from >= view.length || to >= view.length) return;
+  const movedId = view[from].id;
   // Индекс цели ищется уже после удаления: если та была ниже перемещаемого,
   // удаление сдвинуло её на одну позицию вверх. Без этого трек, поднятый
   // вверх, вставал на целую строку выше места броска.
   const targetAfterRemoval = to < from ? to : to - 1;
   const insertAt = placeAfter ? targetAfterRemoval + 1 : targetAfterRemoval;
-  tracks.splice(Math.max(0, insertAt), 0, moved);
-  current = tracks.findIndex(track => track.id === movedId);
+  const playlist = activePlaylist();
+  if (playlist) {
+    // Позиции видимого списка и trackIds совпадают: оба упорядочены одинаково.
+    const [moved] = playlist.trackIds.splice(from, 1);
+    playlist.trackIds.splice(Math.max(0, insertAt), 0, moved);
+  } else {
+    const [moved] = tracks.splice(from, 1);
+    tracks.splice(Math.max(0, insertAt), 0, moved);
+  }
+  current = visibleTracks().findIndex(track => track.id === movedId);
   renderTracks();
   try {
-    const result = await window.hdab.reorderLibraryTracks(tracks.map(track => track.id));
+    const result = playlist
+      ? await window.hdab.setPlaylistTracks(playlist.id, playlist.trackIds)
+      : await window.hdab.reorderLibraryTracks(tracks.map(track => track.id));
     if (!result?.ok) throw new Error(t('reorderTracksRejected'));
   } catch (error) {
     // База — источник правды: при сбое записи возвращаем её порядок.
-    console.error('Unable to reorder library tracks:', error);
+    console.error('Unable to reorder tracks:', error);
     await showAppAlert(() => t('reorderTracksFailed', { error: i18n.runtimeMessage(error.message || String(error)) }));
     await restoreLibrary();
   }
 }
 
 async function playIndex(index) {
-  if (index < 0 || index >= tracks.length) return;
-  if (tracks[index].available === false) {
+  const view = visibleTracks();
+  if (index < 0 || index >= view.length) return;
+  if (view[index].available === false) {
     setPlayerSubtitle('fileMoved');
     return;
   }
   current = index;
-  audio.src = tracks[index].url;
-  document.getElementById('track-name').textContent = tracks[index].name;
-  setPlayerSubtitle(tracks[index].extractedFromVideo ? 'audioExtractedSubtitle' : 'localLibrarySubtitle');
+  audio.src = view[index].url;
+  document.getElementById('track-name').textContent = view[index].name;
+  setPlayerSubtitle(view[index].extractedFromVideo ? 'audioExtractedSubtitle' : 'localLibrarySubtitle');
   renderTracks();
   try {
     await audio.play();
@@ -1094,12 +1476,12 @@ async function playIndex(index) {
   } catch (error) {
     setPlayButtonState(false);
     setPlayerSubtitle(error?.name === 'NotSupportedError' ? 'noSupportedAudio' : 'playbackFailed');
-    console.error(`Unable to play ${tracks[index].name}:`, error);
+    console.error(`Unable to play ${view[index].name}:`, error);
   }
 }
 
 playBtn.addEventListener('click', async () => {
-  if (current < 0 && tracks.length) return playIndex(0);
+  if (current < 0 && visibleTracks().length) return playIndex(0);
   if (audio.paused) {
     try {
       await audio.play();
@@ -1116,10 +1498,10 @@ playBtn.addEventListener('click', async () => {
 });
 
 document.getElementById('prev').addEventListener('click', () => playIndex(Math.max(0, current - 1)));
-document.getElementById('next').addEventListener('click', () => playIndex(Math.min(tracks.length - 1, current + 1)));
+document.getElementById('next').addEventListener('click', () => playIndex(Math.min(visibleTracks().length - 1, current + 1)));
 
 audio.addEventListener('ended', () => {
-  if (current < tracks.length - 1) playIndex(current + 1);
+  if (current < visibleTracks().length - 1) playIndex(current + 1);
   else setPlayButtonState(false);
 });
 

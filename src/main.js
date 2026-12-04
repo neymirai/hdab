@@ -38,6 +38,11 @@ const {
   loadLibraryTracks,
   removeLibraryTrack,
   reorderLibraryTracks,
+  loadPlaylists,
+  createPlaylist,
+  renamePlaylist,
+  deletePlaylist,
+  setPlaylistTracks,
   loadUiLanguage,
   saveUiLanguage
 } = settingsDomain;
@@ -348,6 +353,43 @@ ipcMain.handle('library:reorder', async (event, orderedIds) => {
     throw new Error('Недопустимый источник запроса изменения порядка треков.');
   }
   return reorderLibraryTracks(orderedIds);
+});
+
+// Плейлисты библиотеки: название, состав и порядок треков внутри. Сами
+// аудиофайлы остаются в библиотеке — плейлист только ссылается на них.
+ipcMain.handle('playlists:load', async event => {
+  if (!isTrustedWindowSender(event)) {
+    throw new Error('Недопустимый источник запроса плейлистов.');
+  }
+  return { ok: true, playlists: loadPlaylists() };
+});
+
+ipcMain.handle('playlists:create', async (event, name) => {
+  if (!isTrustedWindowSender(event)) {
+    throw new Error('Недопустимый источник запроса создания плейлиста.');
+  }
+  return createPlaylist(name);
+});
+
+ipcMain.handle('playlists:rename', async (event, playlistId, name) => {
+  if (!isTrustedWindowSender(event)) {
+    throw new Error('Недопустимый источник запроса переименования плейлиста.');
+  }
+  return renamePlaylist(playlistId, name);
+});
+
+ipcMain.handle('playlists:delete', async (event, playlistId) => {
+  if (!isTrustedWindowSender(event)) {
+    throw new Error('Недопустимый источник запроса удаления плейлиста.');
+  }
+  return deletePlaylist(playlistId);
+});
+
+ipcMain.handle('playlists:set-tracks', async (event, playlistId, trackIds) => {
+  if (!isTrustedWindowSender(event)) {
+    throw new Error('Недопустимый источник запроса изменения состава плейлиста.');
+  }
+  return setPlaylistTracks(playlistId, trackIds);
 });
 
 ipcMain.handle('audio-capture:start-browser', async (event, webContentsId, gain) => {

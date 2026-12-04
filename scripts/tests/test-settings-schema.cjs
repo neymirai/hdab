@@ -125,8 +125,8 @@ async function main() {
   await I.initializeSettingsDatabase();
 
   const schema = await readSchemaVersion();
-  assert.equal(I.SETTINGS_SCHEMA_VERSION, 5);
-  assert.equal(schema.version, 5, 'database user_version must be upgraded to 5');
+  assert.equal(I.SETTINGS_SCHEMA_VERSION, 6);
+  assert.equal(schema.version, 6, 'database user_version must be upgraded to 6');
   assert.ok(schema.trackColumns.includes('position'), 'missing v5 column position in library_tracks');
   for (const column of ['guild_name', 'channel_name', 'bot_tag']) {
     assert.ok(schema.columns.includes(column), `missing v4 column ${column}`);
@@ -175,6 +175,14 @@ async function main() {
     'a foreign id must not reorder the library');
   assert.deepEqual(I.loadLibraryTracks().map(track => track.name), ['Third', 'First', 'Second'],
     'a rejected reorder must leave the stored order untouched');
+
+  // Плейлисты на v3-базе не существовали: v6 создаёт их миграцией, состав
+  // пуст. Дальнейшее поведение плейлистов покрывает test-playlists.cjs.
+  assert.deepEqual(I.loadPlaylists(), [], 'a v3 database has no playlists after the migration');
+  await I.createPlaylist('Перенос');
+  const migratedPlaylists = I.loadPlaylists();
+  assert.equal(migratedPlaylists.length, 1);
+  assert.equal(migratedPlaylists[0].name, 'Перенос');
 
   // Профиль из одного токена валиден: после загрузки серверов база получает
   // только токен и тег, поля сервера и канала остаются пустыми.

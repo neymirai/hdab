@@ -5,6 +5,12 @@ contextBridge.exposeInMainWorld('hdab', {
   loadLibrary: () => ipcRenderer.invoke('library:load'),
   removeLibraryTrack: trackId => ipcRenderer.invoke('library:remove', trackId),
   reorderLibraryTracks: orderedIds => ipcRenderer.invoke('library:reorder', orderedIds),
+  loadPlaylists: () => ipcRenderer.invoke('playlists:load'),
+  createPlaylist: name => ipcRenderer.invoke('playlists:create', name),
+  renamePlaylist: (playlistId, name) => ipcRenderer.invoke('playlists:rename', playlistId, name),
+  deletePlaylist: playlistId => ipcRenderer.invoke('playlists:delete', playlistId),
+  setPlaylistTracks: (playlistId, trackIds) =>
+    ipcRenderer.invoke('playlists:set-tracks', playlistId, trackIds),
   importDroppedFiles: files => {
     const filePaths = Array.from(files || []).map(file => {
       try {
