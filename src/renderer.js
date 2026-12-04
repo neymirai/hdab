@@ -453,7 +453,7 @@ function renderPlaylists() {
     removeButton.dataset.removePlaylist = item.id;
     removeButton.title = t('playlistDelete');
     removeButton.setAttribute('aria-label', t('playlistDelete'));
-    removeButton.insertAdjacentHTML('beforeend', '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"/></svg>');
+    removeButton.insertAdjacentHTML('beforeend', '<svg viewBox="0 0 24 24" aria-hidden="true"><path stroke="#f2f3f5" d="m7 7 10 10M17 7 7 17"/></svg>');
     chip.append(selectButton, removeButton);
     playlistsBar.appendChild(chip);
   }
@@ -876,7 +876,7 @@ function createBrowserTab(url = DEFAULT_BROWSER_URL) {
   closeButton.dataset.i18nAriaLabel = 'closeTab';
   closeButton.title = t('closeTab');
   closeButton.setAttribute('aria-label', t('closeTab'));
-  closeButton.insertAdjacentHTML('beforeend', '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"/></svg>');
+  closeButton.insertAdjacentHTML('beforeend', '<svg viewBox="0 0 24 24" aria-hidden="true"><path stroke="#f2f3f5" d="m7 7 10 10M17 7 7 17"/></svg>');
 
   navItem.append(selectButton, closeButton);
   // Кнопка «Новая вкладка» едет вместе со списком: новые вкладки встают над ней.
