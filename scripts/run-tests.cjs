@@ -12,6 +12,7 @@ const directory = path.join(__dirname, 'tests');
 // 16 наборов при 21 — поэтому инвентарь заставляет обновлять и описание тоже.
 const EXPECTED_SUITES = [
   'test-app-wiring.cjs',
+  'test-browser-tabs.cjs',
   'test-capture-backpressure.cjs',
   'test-capture-idle.cjs',
   'test-component-storage.cjs',

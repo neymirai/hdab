@@ -655,7 +655,7 @@ function createBrowserTab(url = DEFAULT_BROWSER_URL) {
   wireBrowserTab(tab);
   renderBrowserTabLabel(tab);
 
-  selectButton.addEventListener('click', () => {
+  selectButton.addEventListener('click', event => {
     // Клик, синтезированный сразу после перетаскивания, не должен заново
     // открывать вкладку: у него нет счётчика нажатий.
     if (event.detail === 0 || Date.now() - lastTabDropAt < 400) return;
@@ -739,6 +739,9 @@ function closeBrowserTab(id) {
     tab.captureRetryTimer = null;
   }
   browserTabs.splice(index, 1);
+  // Подписи «Вкладка N» — позиция в списке: после закрытия оставшиеся
+  // перенумеровываются, иначе в нумерации остаётся дырка.
+  renderBrowserTabLabels();
 
   // Если закрыта открытая вкладка, переходим к соседней слева. Закрыть можно
   // любую вкладку, включая первую: после последней панель показывает подсказку.

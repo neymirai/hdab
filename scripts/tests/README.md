@@ -40,6 +40,26 @@ node .\scripts\tests\<suite-name>.cjs
 
 ---
 
+## Browser tabs
+
+```powershell
+node .\scripts\tests\test-browser-tabs.cjs
+```
+
+The mixer's core, previously untested: tab creation (webview, nav item,
+listeners, default label), `dom-ready` starting the capture exactly once with
+the slider volume, the retry timer after a failed capture, the speaker
+indicator on the tab that is actually playing, title and position labels,
+activation that keeps background pages loaded, closing that stops the capture
+and activates the left neighbour, drag reorder keeping model and DOM in one
+order, the guard against a click synthesised right after a drag, the insertion
+mark surviving a `dragleave` towards a child button, and the capture
+source-ended/restored statuses. The tab functions are sliced out of
+`src/renderer.js` and run against a fake DOM and a fake `window.hdab` bridge;
+i18n is the real one. Writing it found two real defects: the click handler read
+the deprecated global `event` instead of its parameter, and closing a tab left
+the numbering of the remaining tabs behind.
+
 ## Contracts
 
 ```powershell
