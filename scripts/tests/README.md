@@ -8,8 +8,11 @@ npm run check
 ```
 
 The runner discovers `test-*.cjs` and runs each suite in a separate Node process.
-`npm test` first runs `npm run check` (syntax check of every source file), so a
-broken file fails before the suites start.
+`npm test` first runs `npm run check` (`scripts/check-syntax.cjs` parses every
+`.js`/`.cjs` file under `src/` and `scripts/`), so a broken file fails before the
+suites start. The runner also compares the discovered set with `EXPECTED_SUITES`
+inside `scripts/run-tests.cjs`, so a renamed, deleted or undocumented suite fails
+the run instead of drifting out of this document.
 
 There are **21 suites**. Each is self-contained: real `src/` code is loaded into a
 `vm` sandbox with fake Electron / Discord / WebAudio stubs, so no application
@@ -102,7 +105,7 @@ Loads the **real** `src/main.js` with a mocked Electron and invokes the actual
 `discord:connect` and `discord:discover` handlers end-to-end. Marker-sliced
 suites and static contracts cannot see a broken wire between modules — a
 missing `require` in the voice domain crashed `discord:connect` with a
-`ReferenceError` while all 16 other suites stayed green. The Discord client is
+`ReferenceError` while all 20 other suites stayed green. The Discord client is
 stubbed to reject the token immediately, so the check needs no network.
 
 ## Domain contracts
@@ -190,6 +193,18 @@ node .\scripts\tests\test-settings-schema.cjs
 Creates a v3 `hdab.sqlite`, runs the real `initializeSettingsDatabase()` and checks
 the migration to v4 (display-name columns), survival of the old row, and name
 round-trips through `saveDiscordProfile()` / `loadDiscordProfile()`.
+
+## Track reorder
+
+```powershell
+node .\scripts\tests\test-track-reorder.cjs
+```
+
+Drag-and-drop reordering of the library list. The classic regression is the
+insertion index: the target position must be resolved after the dragged row is
+removed, so every marker placement (above/below the line, list edges) writes the
+order that the interface shows. The playing row follows its track, no-op drags
+write nothing, and the database receives the visible order only.
 
 ## Saved token storage
 

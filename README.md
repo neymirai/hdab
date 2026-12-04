@@ -46,7 +46,7 @@ Hjvfy Discord Audio Bot — Windows desktop-приложение для восп
 
    Во время `postinstall` автоматически загружается официальный Windows x64 N-API v3 бинарник `@discordjs/opus@0.11.0` из неизменяемого GitHub-релиза, проверяется его SHA-256 и он размещается в Electron runtime-каталоге. Скрипт не вызывает `node-pre-gyp` для определения версии хостового Node.js, поэтому не зависит от того, знает ли старый ABI-resolver точную версию Node 26.13.1. Если нужно повторить шаг вручную, выполни `npm run rebuild:opus`. Для загрузки необходим доступ к `github.com`.
 
-6. Проверь синтаксис JavaScript:
+6. Проверь синтаксис всех файлов проекта (`src/` и `scripts/`, включая домены и тесты):
 
    ```powershell
    npm run check
@@ -137,6 +137,7 @@ Hjvfy Discord Audio Bot/
 │   ├── renderer.js
 │   └── style.css
 ├── scripts/
+│   ├── check-syntax.cjs
 │   ├── prepare-opus-electron.js
 │   ├── run-tests.cjs
 │   └── tests/

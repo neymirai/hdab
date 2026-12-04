@@ -1,12 +1,44 @@
 'use strict';
 
+const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
 const root = path.resolve(__dirname, '..');
 const directory = path.join(__dirname, 'tests');
+// Инвентарь наборов: пропавший, переименованный или неописанный набор роняет
+// прогон сразу. Документация отставала молча — scripts/tests/README.md обещал
+// 16 наборов при 21 — поэтому инвентарь заставляет обновлять и описание тоже.
+const EXPECTED_SUITES = [
+  'test-app-wiring.cjs',
+  'test-capture-backpressure.cjs',
+  'test-capture-idle.cjs',
+  'test-component-storage.cjs',
+  'test-component-updates.cjs',
+  'test-contracts.cjs',
+  'test-discord-discovery.cjs',
+  'test-discord-lifecycle.cjs',
+  'test-discord-picker.cjs',
+  'test-domain-imports.cjs',
+  'test-ffmpeg-lifecycle.cjs',
+  'test-i18n-rules.cjs',
+  'test-idle-activity.cjs',
+  'test-main-lifecycle.cjs',
+  'test-pcm-backpressure.cjs',
+  'test-pcm-worklet.cjs',
+  'test-settings-schema.cjs',
+  'test-token-storage.cjs',
+  'test-track-reorder.cjs',
+  'test-voice-monitoring.cjs',
+  'test-ytdlp.cjs'
+];
 const tests = fs.readdirSync(directory).filter(name => /^test-.*\.cjs$/.test(name)).sort();
+assert.deepEqual(
+  tests,
+  [...EXPECTED_SUITES].sort(),
+  'Discovered suites differ from EXPECTED_SUITES. Add the new suite to the inventory and to scripts/tests/README.md, or restore a deleted one.'
+);
 let failed = 0;
 for (const name of tests) {
   console.log(`\n${name}`);

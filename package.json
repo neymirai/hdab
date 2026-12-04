@@ -9,7 +9,7 @@
     "pretest": "npm run check",
     "test": "node scripts/run-tests.cjs",
     "dist": "electron-builder --win nsis",
-    "check": "node --check src/main.js && node --check src/preload.js && node --check src/renderer.js && node --check src/i18n.js && node --check src/audio/capture-preload.js && node --check src/audio/pcm-stream.worklet.js && node --check scripts/prepare-opus-electron.js && node --check src/domains/media-download.js && node --check src/domains/media-import.js && node --check src/domains/component-updates.js",
+    "check": "node scripts/check-syntax.cjs",
     "rebuild:opus": "node scripts/prepare-opus-electron.js",
     "postinstall": "node scripts/prepare-opus-electron.js"
   },
