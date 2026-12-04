@@ -151,6 +151,16 @@ check(
   [...usedVars].every((name) => definedVars.has(name)),
   [...usedVars].filter((v) => !definedVars.has(v)).join(', ') || `${usedVars.size} vars`
 );
+// Атрибут hidden должен оставаться авторитетным. Любая директива display в
+// авторском CSS (сетка поля диалога, inline-flex кнопок .secondary) как правило
+// более высокого уровня перебивает UA-правило [hidden], и элемент остаётся
+// видимым: так поле имени торчало в диалоге удаления, а кнопки плейлистов —
+// при невыбранном плейлисте. Глобальное правило с !important закрывает ловушку.
+check(
+  'the hidden attribute overrides author display rules',
+  /\[hidden\]\s*\{\s*display:\s*none\s*!important/.test(srcCss),
+  '[hidden] { display: none !important }'
+);
 
 /* ---------- 4. Переводы ---------- */
 
