@@ -182,7 +182,7 @@ function harness() {
   // Создание, перетаскивание и закрытие.
   vm.runInContext(block('function createBrowserTabState(', 'function activateBrowserTab('), context);
   // Активация, кнопка «Назад», пустое состояние и выбор вкладки.
-  vm.runInContext(block('function activateBrowserTab(', 'const addFilesButton'), context);
+  vm.runInContext(block('function activateBrowserTab(', 'const libraryPanel'), context);
   // Подсветка навигации (без неё закрытие и реордер неполны).
   vm.runInContext(block('function updateNavHighlight() {', 'function navigateToTab('), context);
   vm.runInContext('globalThis.createBrowserTab = createBrowserTab; globalThis.updateNavHighlight = updateNavHighlight;', context);

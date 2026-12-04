@@ -1,7 +1,7 @@
-// Плейлисты библиотеки: домен настроек против настоящей временной базы.
-// Проверяет имя, состав, порядок, отказы на посторонние id и каскад при
-// удалении трека из библиотеки — рассинхрон состава показывал бы в интерфейсе
-// трек, которого нет.
+// Плейлисты — самостоятельные библиотеки: трек принадлежит ровно одному
+// плейлисту, общего пула нет. Домен настроек работает против настоящей
+// временной базы: имена, импорт с дедупликацией ПО СОСТАВУ плейлиста, порядок,
+// удаление трера и удаление плейлиста вместе со своей библиотекой.
 'use strict';
 
 const assert = require('node:assert/strict');
@@ -58,17 +58,15 @@ function createAudioFile(name) {
   return filePath;
 }
 
+// Файл импорта: домен ждёт { name, path, sourcePath } и проверяет доступность.
+function importFile(name) {
+  const filePath = createAudioFile(name);
+  return { name, path: filePath, sourcePath: filePath };
+}
+
 async function main() {
   const I = require(path.join(root, 'src', 'domains', 'settings.js'));
   await I.initializeSettingsDatabase();
-
-  // Библиотека из трёх треков: плейлисты ссылаются на их id.
-  const files = ['first.mp3', 'second.flac', 'third.wav'].map(createAudioFile);
-  const imported = await I.persistImportedLibraryTracks(
-    files.map(filePath => ({ path: filePath, sourcePath: filePath, name: path.basename(filePath) }))
-  );
-  const trackIds = imported.tracks.map(track => track.id);
-  assert.equal(trackIds.length, 3, 'the library must receive three tracks');
 
   // 1. Свежая база: плейлистов нет, загрузка не падает.
   assert.deepEqual(I.loadPlaylists(), [], 'a fresh database has no playlists');
@@ -76,7 +74,7 @@ async function main() {
   // 2. Имя: пробелы сжимаются, пустое и слишком длинное — отказ.
   const created = await I.createPlaylist('  Вечернее   настроение ');
   assert.equal(created.name, 'Вечернее настроение', 'repeated whitespace is collapsed');
-  assert.deepEqual(created.trackIds, []);
+  assert.deepEqual(created.tracks, []);
   assert.equal(created.trackCount, 0);
   await assert.rejects(() => I.createPlaylist('   '), /Введите название/, 'an empty name is refused');
   await assert.rejects(
@@ -85,80 +83,91 @@ async function main() {
     'a too long name is refused'
   );
 
-  // 3. Состав: порядок сохраняется, пустой список опустошает, посторонний id
-  //    и повторы отклоняются, сосстав остаётся прежним.
-  const saved = await I.setPlaylistTracks(created.id, [trackIds[2], trackIds[0]]);
-  assert.deepEqual(saved.trackIds, [trackIds[2], trackIds[0]], 'the playlist keeps the given order');
+  // 3. Импорт в плейлист: трек принадлежит ему.
+  const imported = await I.persistImportedPlaylistTracks(created.id, [importFile('one.mp3'), importFile('two.flac')]);
+  assert.equal(imported.tracks.length, 2);
+  assert.deepEqual(imported.duplicates, []);
   let playlists = I.loadPlaylists();
-  assert.equal(playlists.length, 1);
-  assert.deepEqual(playlists[0].trackIds, [trackIds[2], trackIds[0]]);
-  assert.equal(playlists[0].trackCount, 2);
+  assert.equal(playlists[0].trackCount, 2, 'the playlist owns its tracks');
+  assert.deepEqual(I.loadPlaylistTracks(created.id).map(track => track.name), ['one.mp3', 'two.flac']);
 
+  // Дедупликация по составу ЭТОГО плейлиста: чужой библиотеке файл не помеха.
+  const second = await I.createPlaylist('Второе');
+  const crossImport = await I.persistImportedPlaylistTracks(second.id, [importFile('one.mp3')]);
+  assert.equal(crossImport.duplicates.length, 0, 'the same file may live in another playlist');
+  assert.equal(crossImport.tracks.length, 1);
+
+  // А вот повторный импорт в свой плейлист — дубликат.
+  const repeat = await I.persistImportedPlaylistTracks(created.id, [importFile('one.mp3')]);
+  assert.deepEqual(repeat.duplicates, ['one.mp3']);
+  assert.deepEqual(repeat.tracks, []);
+  assert.equal(I.loadPlaylists()[0].trackCount, 2, 'a refused duplicate changes nothing');
+
+  // Импорт в несуществующий плейлист — отказ.
   await assert.rejects(
-    () => I.setPlaylistTracks(created.id, ['ghost-id']),
-    /не совпадает с библиотекой/,
-    'a foreign track id is refused'
+    () => I.persistImportedPlaylistTracks('ghost', [importFile('three.mp3')]),
+    /Плейлист не найден/
+  );
+
+  // 4. Порядок: полный состав в новом порядке, частичный — отказ.
+  const ordered = I.loadPlaylistTracks(created.id);
+  const reversed = await I.reorderPlaylistTracks(created.id, [ordered[1].id, ordered[0].id]);
+  assert.deepEqual(reversed.order, [ordered[1].id, ordered[0].id]);
+  assert.deepEqual(I.loadPlaylistTracks(created.id).map(track => track.name), ['two.flac', 'one.mp3']);
+  await assert.rejects(
+    () => I.reorderPlaylistTracks(created.id, [ordered[0].id]),
+    /не совпадает/,
+    'a partial list must not reorder the playlist'
   );
   await assert.rejects(
-    () => I.setPlaylistTracks(created.id, [trackIds[0], trackIds[0]]),
-    /повторы/,
-    'duplicates are refused'
+    () => I.reorderPlaylistTracks('ghost', [ordered[0].id]),
+    /Плейлист не найден/
   );
-  playlists = I.loadPlaylists();
-  assert.deepEqual(playlists[0].trackIds, [trackIds[2], trackIds[0]], 'a refused write keeps the contents');
+  assert.deepEqual(I.loadPlaylistTracks(created.id).map(track => track.name), ['two.flac', 'one.mp3'],
+    'a rejected reorder keeps the stored order');
 
-  const cleared = await I.setPlaylistTracks(created.id, []);
-  assert.deepEqual(cleared.trackIds, [], 'an empty list clears the playlist');
-  assert.equal(I.loadPlaylists()[0].trackCount, 0);
-  await I.setPlaylistTracks(created.id, [trackIds[1], trackIds[2], trackIds[0]]);
+  // 5. Удаление трека: уходит из своего плейлиста, чужая библиотека цела.
+  const victimId = I.loadPlaylistTracks(second.id)[0].id;
+  const removed = await I.removePlaylistTrack(second.id, victimId);
+  assert.deepEqual(removed, { ok: true, removed: true });
+  assert.deepEqual(I.loadPlaylistTracks(second.id).map(track => track.name), []);
+  const firstTrackId = I.loadPlaylistTracks(created.id)[0].id;
+  const foreignRemoval = await I.removePlaylistTrack(second.id, firstTrackId);
+  assert.equal(foreignRemoval.removed, false, 'a track of another playlist cannot be removed');
+  assert.equal(I.loadPlaylistTracks(created.id).length, 2, 'the first playlist is untouched');
 
-  // 4. Переименование и удаление: неизвестный плейлист — отчёт об отказе.
-  const renamed = await I.renamePlaylist(created.id, 'Танцевальное');
-  assert.deepEqual(renamed, { ok: true, id: created.id, name: 'Танцевальное' });
+  // Уже удалённый трек — отчёт, а не ошибка.
+  const again = await I.removePlaylistTrack(second.id, victimId);
+  assert.equal(again.removed, false);
+
+  // 6. Переименование и удаление.
+  await I.renamePlaylist(created.id, 'Танцевальное');
   assert.equal(I.loadPlaylists()[0].name, 'Танцевальное');
-  await assert.rejects(() => I.renamePlaylist(created.id, ''), /Введите название/);
-  await assert.rejects(
-    () => I.renamePlaylist('no-such-playlist', 'Имя'),
-    /Плейлист не найден/,
-    'renaming a missing playlist is refused'
-  );
+  await assert.rejects(() => I.renamePlaylist('ghost', 'Имя'), /Плейлист не найден/);
 
-  const missing = await I.deletePlaylist('no-such-playlist');
+  const missing = await I.deletePlaylist('ghost');
   assert.deepEqual(missing, { ok: false, removed: false, message: 'Плейлист не найден.' });
-  assert.equal(I.loadPlaylists().length, 1, 'a missing playlist deletes nothing');
 
-  // 5. Порядок плейлистов: по позиции создания, а не по имени.
-  const second = await I.createPlaylist('Альбом');
-  assert.deepEqual(I.loadPlaylists().map(playlist => playlist.name), ['Танцевальное', 'Альбом']);
+  // Удаление плейлиста удаляет его библиотеку: остальные плейлисты целы.
+  const deleted = await I.deletePlaylist('ghost');
+  assert.equal(deleted.ok, false);
+  const deletion = await I.deletePlaylist(created.id);
+  assert.equal(deletion.removed, true);
+  assert.equal(deletion.removedTracks, 2, 'the playlist reports how many tracks it took');
+  assert.deepEqual(I.loadPlaylists().map(playlist => playlist.name), ['Второе']);
+  assert.deepEqual(I.loadPlaylistTracks(created.id), []);
 
-  // 6. Удаление трека из библиотеки снимает его из всех плейлистов, порядок
-  //    остальных не меняется.
-  await I.removeLibraryTrack(trackIds[1]);
-  const afterRemoval = I.loadPlaylists();
-  assert.deepEqual(afterRemoval[0].trackIds, [trackIds[2], trackIds[0]], 'the removed track leaves every playlist');
-  assert.deepEqual(afterRemoval[0].trackCount, 2);
-  // Состав плейлиста после каскада всё ещё согласован с библиотекой.
-  const stillStored = await I.setPlaylistTracks(created.id, [trackIds[2], trackIds[0]]);
-  assert.deepEqual(stillStored.trackIds, [trackIds[2], trackIds[0]]);
-  // Библиотека сохранила свои оставшиеся треки и порядок.
-  assert.deepEqual(I.loadLibraryTracks().map(track => track.id), [trackIds[0], trackIds[2]]);
-
-  // 7. Удаление плейлиста убирает и его состав.
-  await I.deletePlaylist(created.id);
-  assert.deepEqual(I.loadPlaylists().map(playlist => playlist.name), ['Альбом']);
-
-  // 8. Персистентность: модуль перезагружается, состав читается с диска.
+  // 7. Персистентность: модуль перезагружается, состояние читается с диска.
   const settingsPath = path.join(root, 'src', 'domains', 'settings.js');
   delete require.cache[settingsPath];
   const reopened = require(settingsPath);
   await reopened.initializeSettingsDatabase();
   const persisted = reopened.loadPlaylists();
-  assert.equal(persisted.length, 1);
-  assert.equal(persisted[0].name, 'Альбом');
-  assert.deepEqual(persisted[0].trackIds, []);
+  assert.deepEqual(persisted.map(playlist => playlist.name), ['Второе']);
+  assert.equal(persisted[0].trackCount, 0);
   reopened.closeSettingsDatabase();
 
-  console.log('Playlists domain test passed: names, contents, order, refusals and the track-removal cascade.');
+  console.log('Playlists domain test passed: standalone libraries, names, import, order and deletion.');
 }
 
 main()
@@ -168,15 +177,9 @@ main()
   })
   .finally(() => {
     Module._load = originalLoad;
-    I_close();
+    try {
+      const cached = require.cache[path.join(root, 'src', 'domains', 'settings.js')];
+      if (cached?.exports?.getSettingsDatabase()) cached.exports.closeSettingsDatabase();
+    } catch {}
+    fs.rmSync(tempRoot, { recursive: true, force: true });
   });
-
-// Домен держит открытую базу: закрываем её до удаления временной папки,
-// иначе Windows не даёт удалить файл, который ещё используется.
-function I_close() {
-  try {
-    const cached = require.cache[path.join(root, 'src', 'domains', 'settings.js')];
-    if (cached?.exports?.getSettingsDatabase()) cached.exports.closeSettingsDatabase();
-  } catch {}
-  fs.rmSync(tempRoot, { recursive: true, force: true });
-}

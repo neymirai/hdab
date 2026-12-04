@@ -125,9 +125,10 @@ async function main() {
   await I.initializeSettingsDatabase();
 
   const schema = await readSchemaVersion();
-  assert.equal(I.SETTINGS_SCHEMA_VERSION, 6);
-  assert.equal(schema.version, 6, 'database user_version must be upgraded to 6');
+  assert.equal(I.SETTINGS_SCHEMA_VERSION, 7);
+  assert.equal(schema.version, 7, 'database user_version must be upgraded to 7');
   assert.ok(schema.trackColumns.includes('position'), 'missing v5 column position in library_tracks');
+  assert.ok(schema.trackColumns.includes('playlist_id'), 'missing v7 column playlist_id in library_tracks');
   for (const column of ['guild_name', 'channel_name', 'bot_tag']) {
     assert.ok(schema.columns.includes(column), `missing v4 column ${column}`);
   }
@@ -161,28 +162,32 @@ async function main() {
 
   // Порядок библиотеки: миграция v5 сохраняет прежний порядок, перетаскивание
   // переупорядочивает, неполный и чужой списки отклоняются.
-  const beforeReorder = I.loadLibraryTracks();
+  // Плейлисты на v3-базе не существовали: v7 сажает все треки в собственный
+  // плейлист «Library» — общий пул исчезает, но ни один трек не теряется.
+  const migratedPlaylists = I.loadPlaylists();
+  assert.equal(migratedPlaylists.length, 1, 'orphan tracks get their own playlist');
+  assert.equal(migratedPlaylists[0].name, 'Library');
+  assert.equal(migratedPlaylists[0].trackCount, 3, 'every v3 track survives the migration');
+  assert.deepEqual(
+    migratedPlaylists[0].tracks.map(track => track.name),
+    ['First', 'Second', 'Third'],
+    'the library order survives the migration'
+  );
+
+  const beforeReorder = migratedPlaylists[0].tracks;
   assert.deepEqual(beforeReorder.map(track => track.name), ['First', 'Second', 'Third'],
     'existing library order must survive the v5 migration');
 
-  const reordered = await I.reorderLibraryTracks(['t3', 't1', 't2']);
+  const reordered = await I.reorderPlaylistTracks(migratedPlaylists[0].id, ['t3', 't1', 't2']);
   assert.deepEqual(reordered.order, ['t3', 't1', 't2']);
-  assert.deepEqual(I.loadLibraryTracks().map(track => track.name), ['Third', 'First', 'Second']);
+  assert.deepEqual(I.loadPlaylistTracks(migratedPlaylists[0].id).map(track => track.name), ['Third', 'First', 'Second']);
 
-  await assert.rejects(() => I.reorderLibraryTracks(['t1', 't2']), /не совпадает/,
-    'a partial list must not reorder the library');
-  await assert.rejects(() => I.reorderLibraryTracks(['t1', 't2', 'ghost']), /не совпадает/,
-    'a foreign id must not reorder the library');
-  assert.deepEqual(I.loadLibraryTracks().map(track => track.name), ['Third', 'First', 'Second'],
+  await assert.rejects(() => I.reorderPlaylistTracks(migratedPlaylists[0].id, ['t1', 't2']), /не совпадает/,
+    'a partial list must not reorder the playlist');
+  await assert.rejects(() => I.reorderPlaylistTracks(migratedPlaylists[0].id, ['t1', 't2', 'ghost']), /не совпадает/,
+    'a foreign id must not reorder the playlist');
+  assert.deepEqual(I.loadPlaylistTracks(migratedPlaylists[0].id).map(track => track.name), ['Third', 'First', 'Second'],
     'a rejected reorder must leave the stored order untouched');
-
-  // Плейлисты на v3-базе не существовали: v6 создаёт их миграцией, состав
-  // пуст. Дальнейшее поведение плейлистов покрывает test-playlists.cjs.
-  assert.deepEqual(I.loadPlaylists(), [], 'a v3 database has no playlists after the migration');
-  await I.createPlaylist('Перенос');
-  const migratedPlaylists = I.loadPlaylists();
-  assert.equal(migratedPlaylists.length, 1);
-  assert.equal(migratedPlaylists[0].name, 'Перенос');
 
   // Профиль из одного токена валиден: после загрузки серверов база получает
   // только токен и тег, поля сервера и канала остаются пустыми.

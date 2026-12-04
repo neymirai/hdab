@@ -93,10 +93,12 @@ test('import reports progress for every file it accepts', async () => {
   };
   const [mediaImport, settings] = loadDomains(['src/domains/media-import.js', 'src/domains/settings.js'], { electron });
   await settings.initializeSettingsDatabase();
+  // Импорт адресуется плейлисту: каждый плейлист — своя библиотека.
+  const playlist = await settings.createPlaylist('Вечернее');
   const { window, sent } = recordingWindow();
   mediaImport.setMainWindow(window);
 
-  const result = await mediaImport.importAndPersistMediaPaths(files);
+  const result = await mediaImport.importAndPersistMediaPaths(files, playlist.id);
   assert.equal(result.errors.length, 0, JSON.stringify(result.errors));
   assert.equal(result.files.length, 3);
 

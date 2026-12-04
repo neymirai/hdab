@@ -1,17 +1,14 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('hdab', {
-  pickFiles: () => ipcRenderer.invoke('files:pick'),
-  loadLibrary: () => ipcRenderer.invoke('library:load'),
-  removeLibraryTrack: trackId => ipcRenderer.invoke('library:remove', trackId),
-  reorderLibraryTracks: orderedIds => ipcRenderer.invoke('library:reorder', orderedIds),
+  // Плейлисты — самостоятельные библиотеки: импорт, состав и порядок всегда
+  // адресованы конкретному плейлисту.
   loadPlaylists: () => ipcRenderer.invoke('playlists:load'),
   createPlaylist: name => ipcRenderer.invoke('playlists:create', name),
   renamePlaylist: (playlistId, name) => ipcRenderer.invoke('playlists:rename', playlistId, name),
   deletePlaylist: playlistId => ipcRenderer.invoke('playlists:delete', playlistId),
-  setPlaylistTracks: (playlistId, trackIds) =>
-    ipcRenderer.invoke('playlists:set-tracks', playlistId, trackIds),
-  importDroppedFiles: files => {
+  importPlaylistFiles: playlistId => ipcRenderer.invoke('playlists:import', playlistId),
+  importDroppedPlaylistFiles: (playlistId, files) => {
     const filePaths = Array.from(files || []).map(file => {
       try {
         return webUtils.getPathForFile(file);
@@ -19,8 +16,12 @@ contextBridge.exposeInMainWorld('hdab', {
         return '';
       }
     }).filter(Boolean);
-    return ipcRenderer.invoke('files:import-dropped', filePaths);
+    return ipcRenderer.invoke('playlists:import-dropped', playlistId, filePaths);
   },
+  removePlaylistTrack: (playlistId, trackId) =>
+    ipcRenderer.invoke('playlists:remove-track', playlistId, trackId),
+  reorderPlaylistTracks: (playlistId, orderedIds) =>
+    ipcRenderer.invoke('playlists:reorder', playlistId, orderedIds),
   onImportProgress: callback => {
     ipcRenderer.on('files:import-progress', (_event, progress) => callback(progress));
   },

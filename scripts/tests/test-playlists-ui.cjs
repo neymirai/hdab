@@ -1,7 +1,7 @@
-// Интерфейс плейлистов: чипы, выбор вида, создание/переименование/удаление
-// и меню «Добавить в плейлист». Логика вырезана из renderer.js одним блоком
-// и работает против фейкового DOM и фейкового моста: ни один настоящий
-// вызов в базу не уходит.
+// Интерфейс плейлистов: каждый плейлист — самостоятельная библиотека, общего
+// пула «Все треки» нет. Логика вырезана из renderer.js одним блоком и работает
+// против фейкового DOM и фейкового моста: ни один настоящий вызов в базу не
+// уходит.
 'use strict';
 
 const assert = require('node:assert/strict');
@@ -56,7 +56,7 @@ class FakeElement {
   }
   set className(value) { this.classes = new Set(String(value).split(/\s+/).filter(Boolean)); }
   get className() { return [...this.classes].join(' '); }
-  // Текст собирается из детей: подписи чипа и пунктов меню живут в span-ах.
+  // Текст собирается из детей: подписи чипа и счётчика живут в span-ах.
   // Собственный текст — у листьев, которым прямая запись и нужна.
   get textContent() {
     return this.children.length ? this.children.map(child => child.textContent).join('') : this._text;
@@ -92,7 +92,15 @@ class FakeElement {
   }
 }
 
-function harness({ playlists = [], tracks = [] } = {}) {
+function playlistFixture(id, name, tracks = []) {
+  return { id, name, createdAt: '2026-01-01T00:00:00.000Z', tracks, trackCount: tracks.length };
+}
+
+function trackFixture(id, name) {
+  return { id, name, sourcePath: `/src/${id}.mp3`, path: `C:/music/${id}.mp3`, extractedFromVideo: false, managedFile: false, createdAt: '2026-01-01T00:00:00.000Z', available: true };
+}
+
+function harness({ playlists = [] } = {}) {
   const registry = new Map();
   const element = id => {
     if (!registry.has(id)) registry.set(id, new FakeElement('div', id));
@@ -113,6 +121,8 @@ function harness({ playlists = [], tracks = [] } = {}) {
     createPlaylist: [],
     renamePlaylist: [],
     deletePlaylist: [],
+    removePlaylistTrack: [],
+    reorderPlaylistTracks: [],
     setPlaylistTracks: []
   };
   const alerts = [];
@@ -120,7 +130,7 @@ function harness({ playlists = [], tracks = [] } = {}) {
   const bridge = {
     createPlaylist: async name => {
       bridgeCalls.createPlaylist.push(name);
-      return { id: `pl-${bridgeCalls.createPlaylist.length}`, name, createdAt: 'now', trackCount: 0, trackIds: [] };
+      return { id: `pl-${bridgeCalls.createPlaylist.length}`, name, createdAt: 'now', tracks: [], trackCount: 0 };
     },
     renamePlaylist: async (playlistId, name) => {
       bridgeCalls.renamePlaylist.push({ playlistId, name });
@@ -128,16 +138,20 @@ function harness({ playlists = [], tracks = [] } = {}) {
     },
     deletePlaylist: async playlistId => {
       bridgeCalls.deletePlaylist.push(playlistId);
+      return { ok: true, removed: true, removedTracks: 0 };
+    },
+    removePlaylistTrack: async (playlistId, trackId) => {
+      bridgeCalls.removePlaylistTrack.push({ playlistId, trackId });
       return { ok: true, removed: true };
     },
-    setPlaylistTracks: async (playlistId, trackIds) => {
-      bridgeCalls.setPlaylistTracks.push({ playlistId, trackIds: [...trackIds] });
-      return { ok: true, playlistId, trackIds: [...trackIds] };
+    reorderPlaylistTracks: async (playlistId, orderedIds) => {
+      bridgeCalls.reorderPlaylistTracks.push({ playlistId, orderedIds: [...orderedIds] });
+      return { ok: true, order: [...orderedIds] };
     }
   };
 
   const context = vm.createContext({
-    window: { hdab: bridge, innerWidth: 900, innerHeight: 700 },
+    window: { hdab: bridge },
     document: documentStub,
     console: { error() {}, warn() {}, info() {}, log() {} },
     t: key => key,
@@ -148,38 +162,33 @@ function harness({ playlists = [], tracks = [] } = {}) {
     showAppDialog: async () => true,
     showAppPrompt: async () => false,
     renderTracks: () => { renders.push(1); },
+    // Плеер приходит из основного скрипта: удаление библиотеки останавливает
+    // воспроизведение её треков.
+    audio: { pause() {}, removeAttribute() {}, load() {} },
+    setPlayButtonState: () => {},
+    setPlayerSubtitle: () => {},
     playlists,
-    tracks,
     activePlaylistId: null,
     current: 0,
     // Ссылки на узлы объявлены в renderer.js вне вырезаемого блока: их держит
-    // песочница, как и состояние tracks/playlists.
+    // песочница, как и состояние playlists/activePlaylistId.
     playlistsBar: element('playlists-bar'),
     libraryTitle: element('library-title'),
     createPlaylistButton: element('create-playlist'),
     renamePlaylistButton: element('rename-playlist'),
     deletePlaylistButton: element('delete-playlist'),
-    playlistMenu: element('playlist-menu'),
-    playlistMenuItems: element('playlist-menu-items')
+    addFilesButton: element('add-files')
   });
   vm.runInContext(playlistBlock(), context);
-  // Мост в песочницу: аргументы-объекты (кнопки-якори) пересекают границу
-  // миров как ссылки, поэтому API отдаёт настоящие элементы.
   vm.runInContext(`
     globalThis.__api = {
-      open: (id, element) => openPlaylistMenu(id, element),
-      toggle: (id, playlistId) => toggleTrackInPlaylist(id, playlistId),
       select: id => selectPlaylist(id),
-      create: id => createPlaylistWithPrompt(id),
+      create: () => createPlaylistWithPrompt(),
       rename: () => renameActivePlaylist(),
       remove: id => deletePlaylistById(id)
     };
   `, context);
   const run = code => vm.runInContext(code, context);
-  const api = global => global.__api;
-
-  // Меню имеет настоящие размеры в отличие от иконок-чипов.
-  element('playlist-menu').rect = { top: 200, left: 200, right: 436, bottom: 400, width: 236, height: 200 };
 
   return {
     context,
@@ -189,134 +198,115 @@ function harness({ playlists = [], tracks = [] } = {}) {
     alerts,
     renders,
     bridgeCalls,
-    api: () => api(context),
+    api: () => context.__api,
     playlistsBar: () => element('playlists-bar'),
-    menu: () => element('playlist-menu'),
     libraryTitle: () => element('library-title'),
     trackCount: () => element('track-count'),
     renameButton: () => element('rename-playlist'),
     deleteButton: () => element('delete-playlist'),
+    importButton: () => element('add-files'),
     chips: () => [...element('playlists-bar').children],
-    menuItems: () => [...element('playlist-menu-items').children],
     renderPlaylists: () => run('renderPlaylists()'),
     activePlaylistId: () => run('activePlaylistId'),
     current: () => run('current')
   };
 }
 
-function playlistFixture(id, name, trackIds) {
-  return { id, name, createdAt: '2026-01-01T00:00:00.000Z', trackCount: trackIds.length, trackIds };
-}
+test('an empty library invites a playlist instead of a track list', () => {
+  const h = harness({ playlists: [] });
+  h.renderPlaylists();
 
-test('the playlists bar draws the library chip first and one chip per playlist', () => {
+  assert.equal(h.chips().length, 1, 'no playlists means no chips');
+  assert.equal(h.playlistsBar().children[0].textContent, 'noPlaylistsHint');
+  assert.equal(h.libraryTitle().textContent, 'noPlaylists');
+  assert.equal(h.trackCount().textContent, '0');
+  assert.equal(h.importButton().disabled, true, 'import needs a selected playlist');
+  assert.equal(h.importButton().title, 'importNeedsPlaylist');
+  assert.equal(h.renameButton().hidden, true);
+  assert.equal(h.deleteButton().hidden, true);
+});
+
+test('the playlists bar draws one chip per playlist with its track count', () => {
   const h = harness({
-    playlists: [playlistFixture('pl-1', 'Вечернее', ['t1', 't2']), playlistFixture('pl-2', 'Альбом', [])],
-    tracks: [{ id: 't1' }, { id: 't2' }, { id: 't3' }]
+    playlists: [
+      playlistFixture('pl-1', 'Вечернее', [trackFixture('t1'), trackFixture('t2')]),
+      playlistFixture('pl-2', 'Альбом', [])
+    ]
   });
   h.renderPlaylists();
 
   const chips = h.chips();
-  assert.equal(chips.length, 3, 'the library chip precedes the playlists');
-  assert.equal(chips[0].getAttribute('aria-pressed'), 'true', 'the library view is selected by default');
-  assert.equal(chips[0].className, 'playlist-chip active');
-  assert.equal(chips[0].textContent, 'allTracks3');
-
-  assert.equal(chips[1].dataset.playlistChip, 'pl-1');
-  assert.equal(chips[1].classes.has('active'), false);
-  const select = chips[1].children.find(child => child.dataset.playlistSelect === 'pl-1');
+  assert.equal(chips.length, 2, 'no All-tracks chip: every playlist is its own library');
+  assert.equal(chips[0].dataset.playlistChip, 'pl-1');
+  const select = chips[0].children.find(child => child.dataset.playlistSelect === 'pl-1');
   assert.ok(select, 'the chip exposes a select button');
-  // Класс кнопке обязателен: без него Chromium рисует ей свой фон кнопки —
-  // белый прямоугольник под именем плейлиста.
+  // Класс кнопке обязателен: без него Chromium рисует ей свой фон кнопки,
+  // и имя плейлиста оказывается наServeurном прямоугольнике («белый фон»).
   assert.equal(select.className, 'playlist-chip-select', 'the select button must carry its class');
   assert.equal(select.textContent, 'Вечернее2');
-  const remove = chips[1].children.find(child => child.dataset.removePlaylist === 'pl-1');
+  const remove = chips[0].children.find(child => child.dataset.removePlaylist === 'pl-1');
   assert.ok(remove, 'the chip exposes a remove button');
-
-  assert.equal(h.libraryTitle().textContent, 'allTracks');
-  assert.equal(h.trackCount().textContent, '3');
-  assert.equal(h.renameButton().hidden, true, 'rename waits for a playlist');
-  assert.equal(h.deleteButton().hidden, true, 'delete waits for a playlist');
 });
 
-test('the active playlist names the panel and reveals its buttons', () => {
+test('the selected playlist names the panel and enables the import', () => {
   const h = harness({
-    playlists: [playlistFixture('pl-1', 'Вечернее', ['t2'])],
-    tracks: [{ id: 't1' }, { id: 't2' }]
+    playlists: [playlistFixture('pl-1', 'Вечернее', [trackFixture('t1')])]
   });
   h.api().select('pl-1');
+
   assert.equal(h.activePlaylistId(), 'pl-1');
   assert.equal(h.libraryTitle().textContent, 'Вечернее');
-  assert.equal(h.trackCount().textContent, '1', 'the counter shows the playlist contents');
+  assert.equal(h.trackCount().textContent, '1');
   assert.equal(h.renameButton().hidden, false);
   assert.equal(h.deleteButton().hidden, false);
-  assert.equal(h.chips()[1].classes.has('active'), true);
-
-  // Возврат к виду библиотеки: заголовок и счётчик снова про библиотеку.
-  h.api().select(null);
-  assert.equal(h.activePlaylistId(), null);
-  assert.equal(h.libraryTitle().textContent, 'allTracks');
-  assert.equal(h.trackCount().textContent, '2');
-  assert.equal(h.renameButton().hidden, true);
-});
-
-test('an unknown playlist id falls back to the library view', () => {
-  const h = harness({ playlists: [playlistFixture('pl-1', 'Вечернее', ['t1'])], tracks: [{ id: 't1' }] });
-  h.api().select('ghost');
-  assert.equal(h.activePlaylistId(), null, 'a deleted playlist must not block the view');
+  assert.equal(h.importButton().disabled, false, 'a selected playlist accepts imports');
+  assert.equal(h.chips()[0].classes.has('active'), true);
 });
 
 test('selecting a playlist keeps the playing track selected', () => {
   const h = harness({
-    playlists: [playlistFixture('pl-1', 'Вечернее', ['t2'])],
-    tracks: [{ id: 't1' }, { id: 't2' }]
+    playlists: [
+      playlistFixture('pl-1', 'Вечернее', [trackFixture('t1'), trackFixture('t2')]),
+      playlistFixture('pl-2', 'Альбом', [trackFixture('t2'), trackFixture('t3')])
+    ]
   });
-  h.run('current = 1');
   h.api().select('pl-1');
-  assert.equal(h.current(), 0, 'the playing track stays selected inside the playlist');
+  h.run('current = 1'); // играет второй трек первой библиотеки
+  h.api().select('pl-2');
+  assert.equal(h.current(), 0, 'the playing track follows itself into the other library');
 
   h.api().select(null);
-  assert.equal(h.current(), 1, 'the library view restores the selection');
+  assert.equal(h.activePlaylistId(), null, 'deselecting hides the player view');
+  assert.equal(h.current(), -1);
 });
 
-test('creating a playlist names it, selects it and can seed the first track', async () => {
-  const h = harness({ playlists: [], tracks: [{ id: 't1' }] });
+test('creating a playlist names it, selects it and imports into it later', async () => {
+  const h = harness({ playlists: [] });
   h.run('showAppPrompt = async () => "Вечернее"');
-  await h.api().create('t1');
+  await h.api().create();
   assert.deepEqual(h.bridgeCalls.createPlaylist, ['Вечернее']);
-  assert.deepEqual(h.bridgeCalls.setPlaylistTracks, [{ playlistId: 'pl-1', trackIds: ['t1'] }],
-    'the track the menu was opened for lands in the new playlist');
   assert.equal(h.activePlaylistId(), 'pl-1', 'the new playlist opens immediately');
-  assert.equal(h.context.playlists.length, 1);
-  assert.equal(h.context.playlists[0].trackIds[0], 't1');
-});
-
-test('a playlist created without a track stays empty', async () => {
-  const h = harness({ playlists: [], tracks: [] });
-  h.run('showAppPrompt = async () => "Новое"');
-  await h.api().create(null);
-  assert.deepEqual(h.bridgeCalls.createPlaylist, ['Новое']);
-  assert.deepEqual(h.bridgeCalls.setPlaylistTracks, [], 'an empty playlist writes nothing');
-  assert.equal(h.activePlaylistId(), 'pl-1');
+  assert.equal(h.importButton().disabled, false);
 });
 
 test('a cancelled name creates nothing', async () => {
-  const h = harness({ playlists: [], tracks: [] });
-  await h.api().create('t1');
+  const h = harness({ playlists: [] });
+  await h.api().create();
   assert.deepEqual(h.bridgeCalls.createPlaylist, []);
   assert.equal(h.activePlaylistId(), null);
 });
 
 test('a failed creation reports the error', async () => {
-  const h = harness({ playlists: [], tracks: [] });
+  const h = harness({ playlists: [] });
   h.run('window.hdab.createPlaylist = async () => { throw new Error("база недоступна"); }');
   h.run('showAppPrompt = async () => "Вечернее"');
-  await h.api().create('t1');
+  await h.api().create();
   assert.deepEqual(h.alerts, ['playlistCreateFailed']);
   assert.equal(h.context.playlists.length, 0);
 });
 
 test('renaming sends the current name to the prompt and updates the view', async () => {
-  const h = harness({ playlists: [playlistFixture('pl-1', 'Вечернее', ['t1'])], tracks: [{ id: 't1' }] });
+  const h = harness({ playlists: [playlistFixture('pl-1', 'Вечернее', [trackFixture('t1')])] });
   h.api().select('pl-1');
   h.run('var prompts = []; showAppPrompt = async (options) => { prompts.push(options); return "Новое имя"; }');
   await h.api().rename();
@@ -327,88 +317,33 @@ test('renaming sends the current name to the prompt and updates the view', async
   assert.equal(h.libraryTitle().textContent, 'Новое имя');
 });
 
-test('deleting asks first and then removes only the chosen playlist', async () => {
+test('deleting asks with the track count and then removes the playlist', async () => {
   const h = harness({
-    playlists: [playlistFixture('pl-1', 'Вечернее', ['t1']), playlistFixture('pl-2', 'Альбом', [])],
-    tracks: [{ id: 't1' }]
+    playlists: [
+      playlistFixture('pl-1', 'Вечернее', [trackFixture('t1'), trackFixture('t2')]),
+      playlistFixture('pl-2', 'Альбом', [])
+    ]
   });
   h.api().select('pl-2');
   // Отказ оставляет всё на месте.
   h.run('showAppDialog = async () => false');
   await h.api().remove('pl-2');
   assert.deepEqual(h.bridgeCalls.deletePlaylist, [], 'a cancelled deletion reaches no bridge');
-  assert.equal(h.context.playlists.length, 2);
 
+  // Подтверждение несёт счётчик треков: удаление забирает свою библиотеку.
+  h.run('var messages = []; showAppDialog = async (options) => { messages.push(options.message()); return true; }');
+  await h.api().remove('pl-1');
+  assert.equal(h.run('messages[0]'), 'confirmDeletePlaylist');
+  assert.deepEqual(h.bridgeCalls.deletePlaylist, ['pl-1']);
+  assert.deepEqual(h.context.playlists.map(playlist => playlist.id), ['pl-2']);
+  assert.equal(h.activePlaylistId(), 'pl-2', 'deleting another playlist keeps the open one');
+});
+
+test('deleting the open playlist stops the playback of its tracks', async () => {
+  const h = harness({ playlists: [playlistFixture('pl-1', 'Вечернее', [trackFixture('t1')])] });
+  h.api().select('pl-1');
   h.run('showAppDialog = async () => true');
-  await h.api().remove('pl-2');
-  assert.deepEqual(h.bridgeCalls.deletePlaylist, ['pl-2']);
-  assert.deepEqual(h.context.playlists.map(playlist => playlist.id), ['pl-1']);
-  assert.equal(h.activePlaylistId(), null, 'the view falls back to the library');
-});
-
-test('the add menu lists every playlist with its membership pressed', () => {
-  const h = harness({
-    playlists: [playlistFixture('pl-1', 'Вечернее', ['t1']), playlistFixture('pl-2', 'Альбом', [])],
-    tracks: [{ id: 't1' }, { id: 't2' }]
-  });
-  h.api().open('t1', h.element('playlist-menu-new'));
-
-  assert.equal(h.menu().classList.contains('hidden'), false);
-  const items = h.menuItems();
-  assert.equal(items.length, 2);
-  assert.equal(items[0].textContent, 'Вечернее1');
-  assert.equal(items[0].getAttribute('aria-pressed'), 'true', 'the member playlist reads as pressed');
-  assert.equal(items[1].getAttribute('aria-pressed'), 'false');
-});
-
-test('an empty library explains that there are no playlists yet', () => {
-  const h = harness({ playlists: [], tracks: [] });
-  h.api().open('t1', h.element('playlist-menu-new'));
-  assert.equal(h.menuItems()[0].textContent, 'playlistMenuEmpty');
-});
-
-test('toggling a track appends it, and toggling again removes it', async () => {
-  const h = harness({ playlists: [playlistFixture('pl-1', 'Вечернее', ['t1'])], tracks: [{ id: 't1' }, { id: 't2' }] });
-  h.api().open('t2', h.element('playlist-menu-new'));
-
-  await h.api().toggle('t2', 'pl-1');
-  assert.deepEqual(h.bridgeCalls.setPlaylistTracks, [{ playlistId: 'pl-1', trackIds: ['t1', 't2'] }],
-    'adding appends to the existing order');
-  assert.deepEqual(h.context.playlists[0].trackIds, ['t1', 't2']);
-  assert.equal(h.menu().classList.contains('hidden'), true, 'a successful toggle closes the menu');
-
-  h.api().open('t1', h.element('playlist-menu-new'));
-  await h.api().toggle('t1', 'pl-1');
-  assert.deepEqual(h.bridgeCalls.setPlaylistTracks[1], { playlistId: 'pl-1', trackIds: ['t2'] },
-    'removing filters the id out, keeping the rest');
-  assert.equal(h.context.playlists[0].trackCount, 1);
-});
-
-test('a failed membership write keeps the contents and reports the error', async () => {
-  const h = harness({ playlists: [playlistFixture('pl-1', 'Вечернее', ['t1'])], tracks: [{ id: 't1' }, { id: 't2' }] });
-  h.run('window.hdab.setPlaylistTracks = async () => { throw new Error("база недоступна"); }');
-  await h.api().toggle('t2', 'pl-1');
-  assert.deepEqual(h.context.playlists[0].trackIds, ['t1'], 'a failed write changes nothing');
-  assert.deepEqual(h.alerts, ['playlistSaveFailed']);
-  assert.equal(h.menu().classList.contains('hidden'), false, 'the menu stays open for a retry');
-});
-
-test('clicking the same add button closes the menu', () => {
-  const h = harness({ playlists: [playlistFixture('pl-1', 'Вечернее', [])], tracks: [{ id: 't1' }] });
-  const button = h.element('playlist-menu-new');
-  h.api().open('t1', button);
-  assert.equal(h.menu().classList.contains('hidden'), false);
-  h.api().open('t1', button);
-  assert.equal(h.menu().classList.contains('hidden'), true, 'a second click on the same anchor closes');
-});
-
-test('the menu stays inside the window', () => {
-  const h = harness({ playlists: [playlistFixture('pl-1', 'Вечернее', [])], tracks: [{ id: 't1' }] });
-  const button = h.element('playlist-menu-new');
-  button.rect = { top: 660, left: 820, right: 860, bottom: 700, width: 40, height: 40 };
-  h.api().open('t1', button);
-  const left = Number(h.menu().style.left.replace('px', ''));
-  const top = Number(h.menu().style.top.replace('px', ''));
-  assert.ok(left >= 8 && left <= 900 - 236, 'the menu does not leave the left edge');
-  assert.ok(top >= 8 && top <= 700, 'the menu does not leave the bottom edge');
+  await h.api().remove('pl-1');
+  assert.equal(h.activePlaylistId(), null);
+  assert.equal(h.current(), -1, 'nothing keeps playing from a deleted library');
 });

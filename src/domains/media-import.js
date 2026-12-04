@@ -14,7 +14,8 @@ const { spawn } = require('node:child_process');
 const { randomBytes } = require('node:crypto');
 const {
   getLibraryAudioDirectory,
-  persistImportedLibraryTracks,
+  playlistExists,
+  persistImportedPlaylistTracks,
   safeRemoveManagedLibraryFile
 } = require('./settings.js');
 const { getComponentExecutable } = require('./component-updates.js');
@@ -262,14 +263,20 @@ async function processMediaImportPaths(inputPaths) {
   return { files, errors };
 }
 
-async function importAndPersistMediaPaths(filePaths) {
+// Импорт в библиотеку конкретного плейлиста: каждый плейлист самостоятелен,
+// поэтому один и тот же файл может лежать в разных плейлистах. Плейлист
+// проверяется до FFmpeg: чужой id не должен стоить минуты обработки видео.
+async function importAndPersistMediaPaths(filePaths, playlistId) {
+  if (!playlistExists(playlistId)) {
+    return { files: [], errors: ['Плейлист не найден.'] };
+  }
   const result = await processMediaImportPaths(filePaths);
   if (!result.files.length) return result;
   try {
-    const persisted = await persistImportedLibraryTracks(result.files);
+    const persisted = await persistImportedPlaylistTracks(playlistId, result.files);
     result.files = persisted.tracks;
     if (persisted.duplicates.length) {
-      result.errors.push(`Уже есть в библиотеке: ${persisted.duplicates.join(', ')}`);
+      result.errors.push(`Уже есть в плейлисте: ${persisted.duplicates.join(', ')}`);
     }
   } catch (error) {
     for (const file of result.files) {

@@ -163,13 +163,13 @@ missing `require` in the voice domain crashed `discord:connect` with a
 stubbed to reject the token immediately, so the check needs no network.
 
 The same harness then drives the remaining handlers as behaviour, not just
-registration: every invoke handler refusing a foreign sender, the library
-reading back empty and refusing a mismatched reorder, the interface language
-round-tripping through the database, playlists round-tripping through the
-database and refusing vanished track ids, `discord:settings:load` reporting no
-profile without ever exposing the token, `files:pick` importing what the
-dialog returned, `files:import-dropped` validating each path separately,
-browser capture reporting recovery for an unknown tab and accepting a known
+registration: every invoke handler refusing a foreign sender, the playlists
+reading back empty and every playlist-addressed channel refusing a missing
+playlist, playlists round-tripping as standalone libraries through the
+database, `discord:settings:load` reporting no profile without ever exposing
+the token, the file picker importing into the addressed playlist and a dropped
+import validating each path while keeping a missing playlist honest, browser
+capture reporting recovery for an unknown tab and accepting a known
 one, `ytdlp:download` reporting the missing profile component, update state
 and check answering without the network, and `local-audio:playing` delegating
 to the audio domain only from the application window. The audio-capture mock
@@ -274,22 +274,23 @@ node .\scripts\tests\test-playlists.cjs
 node .\scripts\tests\test-playlists-ui.cjs
 ```
 
-Playlists are ordered references to library tracks, so the domain suite runs the
-real settings domain against a temporary database: names are normalised (empty
-and over-long are refused), a playlist keeps the given order, an empty list
-clears it, foreign and duplicate track ids are refused without touching the
-stored contents, a missing playlist reports a refusal instead of throwing, and
-deleting a library track removes it from every playlist while the library order
-survives. Persistence is checked by reopening the module. The interface suite
-slices the playlist block out of `src/renderer.js` against a fake DOM and a
-fake bridge: the playlists bar (library chip first, one chip per playlist, name
-and counts, rename/delete buttons appearing only for an active playlist), the
-library/playlist view switch keeping the playing track selected, creation that
-names, selects and can seed the track the menu was opened for, rename
-pre-filling the current name, deletion asking first, the add-to-playlist menu
-listing every playlist with membership pressed, toggle appending and removing,
-a failed write keeping the contents and reporting the error, and the menu
-closing on a second click of the same button and staying inside the window.
+Playlists are standalone libraries: a track belongs to exactly one playlist and
+the old shared "All tracks" pool is gone, so the domain suite runs the real
+settings domain against a temporary database — names are normalised, an import
+lands in the addressed playlist, the duplicate check is scoped to that playlist
+(the same file may live in another one), reorder writes the playlist order and
+rejects a partial or foreign list, removing a track of another playlist removes
+nothing, deleting a playlist takes its tracks with it, and persistence is
+checked by reopening the module. The interface suite slices the playlist block
+out of `src/renderer.js` against a fake DOM and a fake bridge: the empty state
+inviting a playlist instead of a track list, one chip per playlist with its
+count, the selected playlist naming the panel and enabling the import, the
+playing track following itself across libraries, creation that names and
+selects, rename pre-filling the current name, deletion asking with the track
+count and stopping the playback of a deleted library, and a cancelled or failed
+action changing nothing. It also pins the chip's inner button class — without it
+Chromium paints the native button background behind the playlist name, which is
+exactly the white rectangle the owner reported.
 
 ## Track reorder
 
@@ -297,14 +298,12 @@ closing on a second click of the same button and staying inside the window.
 node .\scripts\tests\test-track-reorder.cjs
 ```
 
-Drag-and-drop reordering of the library list. The classic regression is the
+Drag-and-drop reordering inside a playlist. The classic regression is the
 insertion index: the target position must be resolved after the dragged row is
 removed, so every marker placement (above/below the line, list edges) writes the
 order that the interface shows. The playing row follows its track, no-op drags
-write nothing, and the database receives the visible order only. Inside a
-playlist the same drag writes the playlist contents and leaves the library
-order untouched, and a failed playlist write restores the view from the
-database.
+write nothing, a failed write restores the view from the database, and the
+database receives the visible order addressed to the playlist.
 
 ## Saved token storage
 

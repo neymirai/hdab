@@ -79,14 +79,14 @@
         <div class="library-toolbar">
           <div class="library-toolbar-title">
             <span class="toolbar-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14M5 10h14M5 15h9M5 20h6"/></svg></span>
-            <b id="library-title" data-i18n="allTracks">Все треки</b>
+            <b id="library-title">—</b>
             <span class="track-count" id="track-count">0</span>
           </div>
           <div class="library-toolbar-actions">
             <button id="create-playlist" class="secondary" type="button" data-i18n="newPlaylist">Создать плейлист</button>
             <button id="rename-playlist" class="secondary" type="button" data-i18n="playlistRename" hidden>Переименовать</button>
             <button id="delete-playlist" class="secondary" type="button" data-i18n="playlistDelete" hidden>Удалить плейлист</button>
-            <button id="add-files" class="primary add-files" type="button" data-i18n="addFiles">Импортировать</button>
+            <button id="add-files" class="primary add-files" type="button" data-i18n="addFiles" data-i18n-title="importFiles" title="Импортировать">Импортировать</button>
           </div>
         </div>
 
@@ -213,12 +213,6 @@
       <button id="app-dialog-confirm" class="primary" type="button"></button>
     </div>
   </dialog>
-
-  <div class="playlist-menu hidden" id="playlist-menu" role="menu">
-    <b class="playlist-menu-title" data-i18n="addToPlaylist">Добавить в плейлист</b>
-    <div class="playlist-menu-items" id="playlist-menu-items"></div>
-    <button class="playlist-menu-new" id="playlist-menu-new" type="button" role="menuitem" data-i18n="playlistMenuNew">Новый плейлист…</button>
-  </div>
 
   <audio id="audio"></audio>
   <script src="i18n.js"></script>

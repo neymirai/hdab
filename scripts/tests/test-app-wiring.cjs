@@ -18,8 +18,9 @@ const root = path.resolve(__dirname, '..', '..');
 // в сеть, даже если набор запущен вручную, а не через run-tests.
 process.env.HDAB_DISABLE_COMPONENT_UPDATES = '1';
 const APP_CHANNELS = [
-  'files:pick', 'files:import-dropped', 'library:load', 'library:remove', 'library:reorder',
-  'playlists:load', 'playlists:create', 'playlists:rename', 'playlists:delete', 'playlists:set-tracks',
+  'playlists:import', 'playlists:import-dropped', 'playlists:load', 'playlists:create',
+  'playlists:rename', 'playlists:delete', 'playlists:remove-track',
+  'playlists:reorder',
   'audio-capture:start-browser', 'audio-capture:stop-browser', 'audio-capture:set-browser-volume',
   'ytdlp:download',
   'app:info',
@@ -281,28 +282,56 @@ test('the library reads back empty and refuses a mismatched reorder', async () =
   const app = loadApplication();
   const window = await settleStartup(app);
 
-  assert.deepEqual(await app.handlers.get('library:load')({ sender: window.webContents }), {
+  assert.deepEqual(await app.handlers.get('playlists:load')({ sender: window.webContents }), {
     ok: true,
-    tracks: []
+    playlists: []
   });
+  // Всё, что адресует плейлист, отсекает несуществующий id: состав, порядок,
+  // импорт и переименование.
   await assert.rejects(
-    app.handlers.get('library:reorder')({ sender: window.webContents }, ['ghost-id']),
-    /не совпадает/
+    app.handlers.get('playlists:rename')({ sender: window.webContents }, 'ghost-id', 'Имя'),
+    /плейлист/i
   );
+  await assert.rejects(
+    app.handlers.get('playlists:reorder')({ sender: window.webContents }, 'ghost-id', ['ghost']),
+    /плейлист/i
+  );
+  // Импорт отвечает отчётом, а не исключением: интерфейс показывает ошибки
+  // строкой, поэтому чужой плейлист — отказ в errors, а не диалог сбоя.
+  const missingImport = await app.handlers.get('playlists:import-dropped')({ sender: window.webContents }, 'ghost-id', []);
+  assert.deepEqual(missingImport.files, []);
+  assert.match(missingImport.errors.join(' '), /плейлист/i);
 });
 
-test('playlists round-trip through the database and drop vanished tracks', async () => {
+test('playlists are standalone libraries round-tripping through the database', async () => {
   const app = loadApplication();
   const window = await settleStartup(app);
   const load = app.handlers.get('playlists:load');
   const create = app.handlers.get('playlists:create');
   const rename = app.handlers.get('playlists:rename');
-  const setTracks = app.handlers.get('playlists:set-tracks');
+  const removeTrack = app.handlers.get('playlists:remove-track');
+  const reorder = app.handlers.get('playlists:reorder');
   const removePlaylist = app.handlers.get('playlists:delete');
+  const importDropped = app.handlers.get('playlists:import-dropped');
 
   const created = await create({ sender: window.webContents }, 'Вечернее');
   assert.equal(created.name, 'Вечернее');
-  assert.deepEqual(created.trackIds, []);
+  assert.deepEqual(created.tracks, []);
+  assert.equal(created.trackCount, 0);
+
+  // Импорт в чужой плейлист — отказ: трек обязан иметь библиотеку.
+  const missingImport = await importDropped({ sender: window.webContents }, 'ghost-id', []);
+  assert.deepEqual(missingImport.files, []);
+  assert.match(missingImport.errors.join(' '), /плейлист/i);
+  // Удаление трека из чужого плейлиста не удаляет ничего.
+  const foreignRemoval = await removeTrack({ sender: window.webContents }, 'ghost-id', 'ghost-track');
+  assert.equal(foreignRemoval.ok, false);
+  assert.equal(foreignRemoval.removed, false);
+  // Порядок в чужом плейлисте тоже не пишется.
+  await assert.rejects(
+    reorder({ sender: window.webContents }, 'ghost-id', ['ghost']),
+    /плейлист/i
+  );
 
   const renamed = await rename({ sender: window.webContents }, created.id, 'Новое имя');
   assert.deepEqual(renamed, { ok: true, id: created.id, name: 'Новое имя' });
@@ -311,22 +340,9 @@ test('playlists round-trip through the database and drop vanished tracks', async
   let state = await load({ sender: window.webContents });
   assert.equal(state.ok, true);
   assert.equal(state.playlists.length, 1);
-  assert.deepEqual(state.playlists[0].trackIds, []);
+  assert.deepEqual(state.playlists[0].tracks, []);
   assert.equal(state.playlists[0].trackCount, 0);
   assert.equal(state.playlists[0].name, 'Новое имя');
-
-  // Состав принимается только из библиотеки: чужой id — отказ.
-  await assert.rejects(
-    setTracks({ sender: window.webContents }, created.id, ['ghost-track']),
-    /не совпадает/
-  );
-  await assert.rejects(
-    setTracks({ sender: window.webContents }, created.id, ['a', 'a']),
-    /повторы/
-  );
-  // Пустой состав — легальная операция: плейлист опустевает.
-  const cleared = await setTracks({ sender: window.webContents }, created.id, []);
-  assert.deepEqual(cleared, { ok: true, playlistId: created.id, trackIds: [] });
 
   await assert.rejects(
     rename({ sender: window.webContents }, created.id, '   '),
@@ -339,7 +355,7 @@ test('playlists round-trip through the database and drop vanished tracks', async
   assert.equal(missing.removed, false);
 
   const deleted = await removePlaylist({ sender: window.webContents }, created.id);
-  assert.deepEqual(deleted, { ok: true, removed: true });
+  assert.deepEqual(deleted, { ok: true, removed: true, removedTracks: 0 });
   state = await load({ sender: window.webContents });
   assert.deepEqual(state.playlists, []);
 });
@@ -369,9 +385,10 @@ test('discord settings report no saved profile without leaking the token', async
   assert.equal('token' in result, false, 'the token never crosses to the renderer');
 });
 
-test('files:pick imports exactly what the dialog returned', async () => {
+test('the file picker imports into the selected playlist', async () => {
   const app = loadApplication();
   const window = await settleStartup(app);
+  const playlist = await app.handlers.get('playlists:create')({ sender: window.webContents }, 'Вечернее');
   const sourceDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'hdab-pick-'));
   const filePaths = ['one.mp3', 'two.flac'].map(name => {
     const filePath = path.join(sourceDirectory, name);
@@ -380,28 +397,40 @@ test('files:pick imports exactly what the dialog returned', async () => {
   });
   app.setOpenDialogResult({ canceled: false, filePaths });
 
-  const result = await app.handlers.get('files:pick')({ sender: window.webContents });
+  const result = await app.handlers.get('playlists:import')({ sender: window.webContents }, playlist.id);
   assert.deepEqual(result.errors, []);
   assert.equal(result.files.length, 2);
   assert.equal(result.files[0].name, 'one.mp3');
 
+  // Треки принадлежат выбранному плейлисту: ни одного в общей куче.
+  const loaded = await app.handlers.get('playlists:load')({ sender: window.webContents });
+  assert.equal(loaded.playlists.length, 1);
+  assert.equal(loaded.playlists[0].trackCount, 2, 'the import lands in the addressed playlist');
+
   // Отмена диалога — пустой результат без ошибок.
   app.setOpenDialogResult({ canceled: true, filePaths: [] });
-  assert.deepEqual(await app.handlers.get('files:pick')({ sender: window.webContents }), { files: [], errors: [] });
+  assert.deepEqual(await app.handlers.get('playlists:import')({ sender: window.webContents }, playlist.id), { files: [], errors: [] });
 });
 
-test('files:import-dropped validates each path and keeps going', async () => {
+test('a dropped import validates each path and keeps a missing playlist honest', async () => {
   const app = loadApplication();
   const window = await settleStartup(app);
+  const playlist = await app.handlers.get('playlists:create')({ sender: window.webContents }, 'Вечернее');
   const sourceDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'hdab-dropped-'));
-  const good = path.join(sourceDirectory, 'good.wav');
-  fs.writeFileSync(good, 'audio');
 
-  const notAnArray = await app.handlers.get('files:import-dropped')({ sender: window.webContents }, 'nope');
+  const notAnArray = await app.handlers.get('playlists:import-dropped')({ sender: window.webContents }, playlist.id, 'nope');
   assert.deepEqual(notAnArray, { files: [], errors: ['Не удалось прочитать перетаскиваемые файлы.'] });
 
-  const mixed = await app.handlers.get('files:import-dropped')(
+  // Чужой плейлист — отказ до любой обработки: импорт адресован.
+  const missingPlaylist = await app.handlers.get('playlists:import-dropped')({ sender: window.webContents }, 'ghost-playlist', []);
+  assert.deepEqual(missingPlaylist.files, []);
+  assert.match(missingPlaylist.errors.join(' '), /плейлист/i);
+
+  const good = path.join(sourceDirectory, 'good.wav');
+  fs.writeFileSync(good, 'audio');
+  const mixed = await app.handlers.get('playlists:import-dropped')(
     { sender: window.webContents },
+    playlist.id,
     [good, path.join(sourceDirectory, 'moved-away.mp3'), path.join(sourceDirectory, 'note.txt')]
   );
   assert.equal(mixed.files.length, 1, 'the good file still imports');

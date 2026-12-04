@@ -61,13 +61,20 @@ function harness() {
   const context = vm.createContext({
     window: {
       hdab: {
-        importDroppedFiles: files => { imports.push(files); return Promise.resolve({ files: [], errors: [] }); }
+        // Импорт адресуется плейлисту: каждый плейлист — своя библиотека.
+        importDroppedPlaylistFiles: (playlistId, files) => {
+          imports.push({ playlistId, files });
+          return Promise.resolve({ files: [], errors: [] });
+        }
       },
       addEventListener: (type, handler) => windowListeners.push({ type, handler }),
       __libraryPanel: libraryPanel
     },
     console: { error() {}, warn() {}, info() {}, log() {} },
-    runMediaImport: (action, key) => { importActions.push({ action, key }); return Promise.resolve(); }
+    runMediaImport: (action, key) => { importActions.push({ action, key }); return Promise.resolve(); },
+    // Брошенные файлы попадают в выбранный плейлист; в этом срезе он один.
+    activePlaylist: () => ({ id: 'pl-1' }),
+    t: key => key
   });
 
   const run = code => vm.runInContext(code, context);
@@ -153,7 +160,9 @@ test('dropping files imports them and clears the overlay', () => {
   assert.equal(h.importActions[0].key, 'importingFiles');
   h.importActions[0].action();
   // Array.from внутри песочницы даёт массив другого realm: разворачиваем.
-  assert.deepEqual([...h.imports[0]], dropped);
+  assert.equal(h.imports.length, 1);
+  assert.equal(h.imports[0].playlistId, 'pl-1', 'dropped files land in the selected playlist');
+  assert.deepEqual([...h.imports[0].files], dropped);
 });
 
 test('an empty drop neither imports nor leaves the overlay', () => {

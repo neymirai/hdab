@@ -35,14 +35,13 @@ const {
   adoptLegacySafeStorageKey,
   selectDiscordProfile,
   loadDiscordProfile,
-  loadLibraryTracks,
-  removeLibraryTrack,
-  reorderLibraryTracks,
   loadPlaylists,
   createPlaylist,
   renamePlaylist,
   deletePlaylist,
-  setPlaylistTracks,
+  persistImportedPlaylistTracks,
+  removePlaylistTrack,
+  reorderPlaylistTracks,
   loadUiLanguage,
   saveUiLanguage
 } = settingsDomain;
@@ -312,7 +311,9 @@ ipcMain.on('local-audio:playing', (event, playing) => {
   handleLocalAudioPlaying(playing);
 });
 
-ipcMain.handle('files:pick', async event => {
+// Импорт файлов в библиотеку плейлиста: каждый плейлист — самостоятельная
+// библиотека, поэтому цель импорта указывает renderer.
+ipcMain.handle('playlists:import', async (event, playlistId) => {
   if (!isTrustedWindowSender(event)) {
     throw new Error('Недопустимый источник запроса импорта файлов.');
   }
@@ -322,40 +323,19 @@ ipcMain.handle('files:pick', async event => {
     filters: [{ name: 'Медиафайлы с аудио', extensions: AUDIO_IMPORT_EXTENSIONS }]
   });
   if (result.canceled) return { files: [], errors: [] };
-  return importAndPersistMediaPaths(result.filePaths);
+  return importAndPersistMediaPaths(result.filePaths, playlistId);
 });
 
-ipcMain.handle('files:import-dropped', async (event, filePaths) => {
+ipcMain.handle('playlists:import-dropped', async (event, playlistId, filePaths) => {
   if (!isTrustedWindowSender(event)) {
     throw new Error('Недопустимый источник запроса импорта файлов.');
   }
   if (!Array.isArray(filePaths)) {
     return { files: [], errors: ['Не удалось прочитать перетаскиваемые файлы.'] };
   }
-  return importAndPersistMediaPaths(filePaths);
-});
-ipcMain.handle('library:load', async event => {
-  if (!isTrustedWindowSender(event)) {
-    throw new Error('Недопустимый источник запроса библиотеки.');
-  }
-  return { ok: true, tracks: loadLibraryTracks() };
+  return importAndPersistMediaPaths(filePaths, playlistId);
 });
 
-ipcMain.handle('library:remove', async (event, trackId) => {
-  if (!isTrustedWindowSender(event)) {
-    throw new Error('Недопустимый источник удаления трека.');
-  }
-  return removeLibraryTrack(trackId);
-});
-
-ipcMain.handle('library:reorder', async (event, orderedIds) => {
-  if (!isTrustedWindowSender(event)) {
-    throw new Error('Недопустимый источник запроса изменения порядка треков.');
-  }
-  return reorderLibraryTracks(orderedIds);
-});
-
-// Плейлисты библиотеки: название, состав и порядок треков внутри. Сами
 // аудиофайлы остаются в библиотеке — плейлист только ссылается на них.
 ipcMain.handle('playlists:load', async event => {
   if (!isTrustedWindowSender(event)) {
@@ -385,11 +365,19 @@ ipcMain.handle('playlists:delete', async (event, playlistId) => {
   return deletePlaylist(playlistId);
 });
 
-ipcMain.handle('playlists:set-tracks', async (event, playlistId, trackIds) => {
+
+ipcMain.handle('playlists:remove-track', async (event, playlistId, trackId) => {
   if (!isTrustedWindowSender(event)) {
-    throw new Error('Недопустимый источник запроса изменения состава плейлиста.');
+    throw new Error('Недопустимый источник запроса удаления трека.');
   }
-  return setPlaylistTracks(playlistId, trackIds);
+  return removePlaylistTrack(playlistId, trackId);
+});
+
+ipcMain.handle('playlists:reorder', async (event, playlistId, orderedIds) => {
+  if (!isTrustedWindowSender(event)) {
+    throw new Error('Недопустимый источник запроса изменения порядка треков.');
+  }
+  return reorderPlaylistTracks(playlistId, orderedIds);
 });
 
 ipcMain.handle('audio-capture:start-browser', async (event, webContentsId, gain) => {
