@@ -57,6 +57,10 @@ const {
   resetLocalAudioState: resetAudioState,
   isRegisteredAudioSource
 } = audioDomain;
+// Guard завершения: аудио-домен спрашивает его перед стартом захвата,
+// привязками вкладок и таймерами простоя — при закрытии приложения ничего
+// не должно запускаться или переподключаться.
+audioDomain.setShutdownGuard(() => shutdownStarted);
 
 // Домен окна: BrowserWindow, guard вебви и статусный слой Discord.
 const appWindowDomain = require('./domains/app-window.js');
@@ -386,15 +390,22 @@ ipcMain.handle('audio-capture:start-browser', async (event, webContentsId, gain)
   if (!isTrustedWindowSender(event)) {
     throw new Error('Недопустимый источник запроса захвата браузера.');
   }
+  if (shutdownStarted) {
+    return { ok: false, retrying: false, code: 'applicationClosing', message: 'Приложение закрывается.' };
+  }
   try {
     await startBrowserAudioCapture(webContentsId, gain);
     return { ok: true, message: 'Постоянная передача звука браузера подключена.' };
   } catch (error) {
-    // Keep the capture intent enabled. The domain owns retries, so the renderer
-    // does not race it with a second retry loop.
-    console.warn('Initial browser audio capture failed; retrying automatically:', error.message || error);
-    audioDomain.scheduleBrowserAudioReconnectByContents(webContentsId, 'initial-capture-failed');
-    return { ok: false, retrying: true, message: 'Захват браузера восстанавливается автоматически.' };
+    // Повтор назначает только домен, и только когда у вкладки уже есть
+    // привязка: retrying обещаем ровно тогда, когда восстановление
+    // действительно запланировано. Иначе renderer ждал бы его напрасно.
+    console.warn('Initial browser audio capture failed:', error.message || error);
+    const retrying = audioDomain.scheduleBrowserAudioReconnectByContents(webContentsId, 'initial-capture-failed');
+    if (retrying) {
+      return { ok: false, retrying: true, message: 'Захват браузера восстанавливается автоматически.' };
+    }
+    return { ok: false, retrying: false, message: error.message || String(error) };
   }
 });
 

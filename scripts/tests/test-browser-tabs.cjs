@@ -330,6 +330,39 @@ test('a failed capture arms exactly one retry timer', async () => {
   assert.equal(h.captureIpc.start.length, 2, 'the timer re-runs the capture request');
 });
 
+test('a non-retrying failure keeps captureRequested false and arms the renderer retry', async () => {
+  const h = harness();
+  h.setCaptureResult(() => Promise.resolve({ ok: false, retrying: false, message: 'tab is gone' }));
+  const tab = h.createTab();
+  tab.view.emit('dom-ready');
+  await h.flush();
+
+  assert.equal(tab.captureRequested, false, 'nobody promised a reconnect, the tab stays retryable');
+  assert.equal(tab.statusState.kind, 'key');
+  assert.equal(tab.statusState.key, 'browserRetrying');
+  assert.equal(tab.statusState.args.error, 'tab is gone');
+  assert.equal(h.timers.size, 1, 'the renderer schedules its own retry');
+
+  h.setCaptureResult(() => Promise.resolve({ ok: true, message: 'capture-active' }));
+  h.firePendingTimers();
+  await h.flush();
+  assert.equal(h.captureIpc.start.length, 2, 'the armed timer re-runs the capture request');
+  assert.equal(tab.captureRequested, true);
+});
+
+test('an applicationClosing refusal shows the message without arming a retry', async () => {
+  const h = harness();
+  h.setCaptureResult(() => Promise.resolve({ ok: false, retrying: false, code: 'applicationClosing', message: 'Приложение закрывается.' }));
+  const tab = h.createTab();
+  tab.view.emit('dom-ready');
+  await h.flush();
+
+  assert.equal(tab.captureRequested, false);
+  assert.equal(h.timers.size, 0, 'no retry loop while the app is closing');
+  assert.equal(tab.statusState.kind, 'raw');
+  assert.equal(tab.statusState.raw, h.i18n().t('applicationClosing'));
+});
+
 test('playing media lights the speaker on that tab only', () => {
   const h = harness();
   const first = h.createTab();

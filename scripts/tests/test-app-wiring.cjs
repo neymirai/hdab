@@ -454,13 +454,21 @@ test('a dropped import validates each path and keeps a missing playlist honest',
   assert.match(mixed.errors.join(' '), /недоступен|перемещен/);
 });
 
-test('browser capture reports recovery for an unknown tab and accepts a known one', async () => {
+test('browser capture promises a retry only when the domain scheduled one', async () => {
   const app = loadApplication();
   const window = await settleStartup(app);
+  const audioDomain = require(path.join(root, 'src', 'domains', 'audio-capture.js'));
+  const manager = audioDomain.getCaptureManager();
+  // Домен проверяет sources/pendingSources как Set: мок менеджера отдаёт массив.
+  Object.defineProperty(manager, 'sources', { get: () => new Set(), configurable: true });
+  manager.pendingSources = new Set();
 
+  // Неизвестная вкладка: привязки нет, домен ничего не запланировал —
+  // честный отказ без обещания восстановления.
   const unknown = await app.handlers.get('audio-capture:start-browser')({ sender: window.webContents }, 4242, 1);
   assert.equal(unknown.ok, false);
-  assert.equal(unknown.retrying, true, 'the domain owns the retry');
+  assert.equal(unknown.retrying, false, 'no binding exists, so no reconnect is promised');
+  assert.match(unknown.message, /не найдена|недоступна/i);
 
   app.setFromIdResult({
     id: 43,
@@ -468,12 +476,52 @@ test('browser capture reports recovery for an unknown tab and accepts a known on
     isCurrentlyAudible: () => false,
     on() {}, once() {}, removeListener() {}
   });
+  // Известная вкладка, но источник не поднялся: привязка уже зарегистрирована,
+  // домен запланировал повтор — тогда retrying честный.
+  manager.addSource = () => Promise.reject(new Error('track gone'));
+  const failing = await app.handlers.get('audio-capture:start-browser')({ sender: window.webContents }, 43, 0.5);
+  assert.equal(failing.ok, false);
+  assert.equal(failing.retrying, true, 'the domain owns the retry');
+  assert.match(failing.message, /восстанавливается/i);
+
+  // Снимаем привязку, чтобы запланированный таймер не держал процесс suites.
+  assert.deepEqual(await app.handlers.get('audio-capture:stop-browser')({ sender: window.webContents }, 43), { ok: true });
+
+  // Рабочий старт по известной вкладке.
+  manager.addSource = () => Promise.resolve();
   const known = await app.handlers.get('audio-capture:start-browser')({ sender: window.webContents }, 43, 0.5);
   assert.equal(known.ok, true);
 
   app.setFromIdResult(null);
   assert.deepEqual(await app.handlers.get('audio-capture:stop-browser')({ sender: window.webContents }, 43), { ok: true });
   assert.deepEqual(await app.handlers.get('audio-capture:set-browser-volume')({ sender: window.webContents }, 0.7), { ok: true });
+});
+
+test('the audio domain receives the shutdown guard from main.js', async () => {
+  const app = loadApplication();
+  const window = await settleStartup(app);
+  const audioDomain = require(path.join(root, 'src', 'domains', 'audio-capture.js'));
+  const contents = {
+    id: 43,
+    isDestroyed: () => false,
+    isCurrentlyAudible: () => false,
+    on() {}, once() {}, removeListener() {}
+  };
+  app.setFromIdResult(contents);
+
+  // До закрытия домен стартует захват по известной вкладке.
+  await audioDomain.startBrowserAudioCapture(43, 1);
+  assert.deepEqual(await app.handlers.get('audio-capture:stop-browser')({ sender: window.webContents }, 43), { ok: true });
+
+  app.electron.app.emit('before-quit', { preventDefault() {} });
+
+  // Без audioDomain.setShutdownGuard в main.js эта проверка была бы no-op и
+  // вызов прошёл бы дальше без ошибки.
+  assert.throws(() => audioDomain.startBrowserAudioCapture(43, 1), /Приложение закрывается/);
+
+  // IPC-обработчик отвечает applicationClosing и не обещает восстановление.
+  const result = await app.handlers.get('audio-capture:start-browser')({ sender: window.webContents }, 43, 1);
+  assert.deepEqual(result, { ok: false, retrying: false, code: 'applicationClosing', message: 'Приложение закрывается.' });
 });
 
 test('ytdlp download reports the missing profile component', async () => {

@@ -715,26 +715,47 @@ async function ensureBrowserAudioCapture(tab) {
     );
     // Вкладку могли закрыть во время запроса: её источник уже остановлен.
     if (tab.closed) return;
-    tab.captureRequested = true;
-    await window.hdab.setBrowserAudioVolume(Number(volumeControl.value));
-    if (result?.retrying) {
-      setBrowserAudioStatusRaw(i18n.runtimeMessage(result.message) || t('browserReconnecting'), tab);
+    if (result?.ok || result?.retrying) {
+      // Источник подключён либо домен сам запланировал повтор: второй цикл
+      // из renderer только соперничал бы с ним.
+      tab.captureRequested = true;
+      await window.hdab.setBrowserAudioVolume(Number(volumeControl.value));
+      setBrowserAudioStatusRaw(
+        i18n.runtimeMessage(result.message) || t(result.retrying ? 'browserReconnecting' : 'browserCaptureActive'),
+        tab
+      );
     } else {
-      setBrowserAudioStatusRaw(i18n.runtimeMessage(result?.message) || t('browserCaptureActive'), tab);
+      // Честный отказ без обещанного повтора: никто больше не попробует,
+      // поэтому повтор назначает сам renderer. При закрытии приложения
+      // повтор бессмысленен.
+      tab.captureRequested = false;
+      const message = i18n.runtimeMessage(result?.message) || String(result?.message || '');
+      if (result?.code === 'applicationClosing') {
+        setBrowserAudioStatusRaw(message, tab);
+      } else {
+        armBrowserCaptureRetry(tab, message);
+      }
     }
   } catch (error) {
     if (tab.closed) return;
     console.error('Browser audio capture setup failed:', error);
     tab.captureRequested = false;
-    setBrowserAudioStatusKey('browserRetrying', { error: i18n.runtimeMessage(error.message || String(error)) }, tab);
-    if (tab.captureRetryTimer) clearTimeout(tab.captureRetryTimer);
-    tab.captureRetryTimer = setTimeout(() => {
-      tab.captureRetryTimer = null;
-      ensureBrowserAudioCapture(tab);
-    }, 1_500);
+    armBrowserCaptureRetry(tab, i18n.runtimeMessage(error.message || String(error)));
   } finally {
     tab.captureBusy = false;
   }
+}
+
+// Один цикл повтора захвата из renderer: статус ошибки и таймер, который
+// снова зовёт ensureBrowserAudioCapture. Используется и при исключении, и при
+// отказе main-процесса без retrying.
+function armBrowserCaptureRetry(tab, errorText) {
+  setBrowserAudioStatusKey('browserRetrying', { error: errorText }, tab);
+  if (tab.captureRetryTimer) clearTimeout(tab.captureRetryTimer);
+  tab.captureRetryTimer = setTimeout(() => {
+    tab.captureRetryTimer = null;
+    ensureBrowserAudioCapture(tab);
+  }, 1_500);
 }
 
 // Capture is always on. The main process re-acquires the tab audio track when
