@@ -289,7 +289,8 @@ inviting a playlist instead of a track list, one chip per playlist with its
 count, the selected playlist naming the panel and enabling the import, the
 playing track following itself across libraries, restoring reopening the same
 playlist (or the first one on startup) and re-finding the playing track by id
-when the stored order changed, one import at a time with the button staying
+when the stored order changed, a removal raced another removal or a newer
+selection, one import at a time with the button staying
 disabled while it runs, creation that names and
 selects, rename pre-filling the current name, deletion asking with the track
 count and stopping the playback of a deleted library, and a cancelled or failed

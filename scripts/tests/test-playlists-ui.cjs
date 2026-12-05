@@ -47,6 +47,18 @@ function importBlock() {
   return rendererSource.slice(from, to);
 }
 
+// Удаление трека живёт ниже блока плейлистов: вырезаем отдельно, чтобы
+// проверить пересчёт играющего трека по id при двух удалениях подряд.
+const REMOVE_START = 'async function removeTrackById(';
+const REMOVE_END = 'function dragContainsFiles(';
+
+function removeBlock() {
+  const from = rendererSource.indexOf(REMOVE_START);
+  const to = rendererSource.indexOf(REMOVE_END, from);
+  assert.ok(from >= 0 && to > from, `Missing remove block boundaries: ${REMOVE_START}`);
+  return rendererSource.slice(from, to);
+}
+
 class FakeElement {
   constructor(tag, id) {
     this.tagName = tag;
@@ -215,12 +227,14 @@ function harness({ playlists = [] } = {}) {
   vm.runInContext('toFileUrl = path => "file:///" + path;', context);
   vm.runInContext(restoreBlock(), context);
   vm.runInContext(importBlock(), context);
+  vm.runInContext(removeBlock(), context);
   vm.runInContext(`
     globalThis.__api = {
       select: id => selectPlaylist(id),
       create: () => createPlaylistWithPrompt(),
       rename: () => renameActivePlaylist(),
       remove: id => deletePlaylistById(id),
+      removeTrack: id => removeTrackById(id),
       restore: options => restoreLibrary(options)
     };
   `, context);
@@ -472,6 +486,64 @@ test('deleting the open playlist stops the playback of its tracks', async () => 
   await h.api().remove('pl-1');
   assert.equal(h.activePlaylistId(), null);
   assert.equal(h.current(), -1, 'nothing keeps playing from a deleted library');
+});
+
+test('two removals in flight keep the playing track selected by id', async () => {
+  const h = harness({
+    playlists: [
+      playlistFixture('pl-1', 'Вечернее', [
+        trackFixture('t1'), trackFixture('t2'), trackFixture('t3')
+      ])
+    ]
+  });
+  h.api().select('pl-1');
+  h.run('current = 2'); // играет t3, обе строки выше него
+
+  // Оба подтверждения приходят до ответа базы: индексы, посчитанные до
+  // фактического удаления, после первой записи уже врут.
+  const pending = new Map();
+  h.context.window.hdab.removePlaylistTrack = (playlistId, trackId) => new Promise(resolve => {
+    pending.set(trackId, () => resolve({ ok: true, removed: true }));
+  });
+  const first = h.api().removeTrack('t1');
+  const second = h.api().removeTrack('t2');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual([...pending.keys()], ['t1', 't2'], 'both removals wait for the database');
+
+  pending.get('t1')();
+  await first;
+  pending.get('t2')();
+  await second;
+
+  assert.deepEqual(h.context.playlists[0].tracks.map(track => track.id), ['t3']);
+  assert.equal(h.current(), 0, 'the playing track follows its id to the new index');
+});
+
+test('a selection made while a removal is in flight survives it', async () => {
+  const h = harness({
+    playlists: [
+      playlistFixture('pl-1', 'Вечернее', [
+        trackFixture('t1'), trackFixture('t2'), trackFixture('t3')
+      ])
+    ]
+  });
+  h.api().select('pl-1');
+  h.run('current = 0'); // играет t1, его и удаляем
+  let release;
+  h.context.window.hdab.removePlaylistTrack = () => new Promise(resolve => {
+    release = () => resolve({ ok: true, removed: true });
+  });
+  const removal = h.api().removeTrack('t1');
+  await new Promise(resolve => setImmediate(resolve));
+
+  // Пока база не ответила, пользователь выбирает t3: индекс ещё посчитан по
+  // старому составу с удаляемой строкой.
+  h.run('current = 2');
+  release();
+  await removal;
+
+  assert.deepEqual(h.context.playlists[0].tracks.map(track => track.id), ['t2', 't3']);
+  assert.equal(h.current(), 1, 'the newly selected track keeps its selection');
 });
 
 test('a running import cannot start twice and stays disabled across a redraw', async () => {

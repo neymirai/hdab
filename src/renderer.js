@@ -1181,8 +1181,9 @@ async function removeTrackById(trackId) {
   });
   if (!confirmed) return;
 
-  // current — индекс треков выбранного плейлиста: вид один, поэтому сдвиг
-  // считается прямо по составу.
+  // current — индекс играющего трека. Пока идёт запись в базу, его могли
+  // сменить (трек закончился, выбран другой), а параллельное удаление могло
+  // сдвинуть массив, поэтому мало вычесть единицу из старого индекса.
   const wasCurrent = playlist.tracks[current]?.id === trackId;
   if (wasCurrent) {
     audio.pause();
@@ -1193,20 +1194,27 @@ async function removeTrackById(trackId) {
     document.getElementById('track-name').textContent = t('playerNothing');
     setPlayerSubtitle('playerChoose');
   }
-  const viewIndex = playlist.tracks.findIndex(item => item.id === trackId);
 
   try {
     const result = await window.hdab.removePlaylistTrack(playlist.id, trackId);
     if (!result?.removed) throw new Error(result?.message || t('removeTrackRejected'));
+    // id берётся после ответа базы: к этому моменту другое удаление уже
+    // пересчитало current, а выбор мог уйти на другой трек.
+    const playingId = current >= 0 ? playlist.tracks[current]?.id || null : null;
     playlist.tracks = playlist.tracks.filter(item => item.id !== trackId);
     playlist.trackCount = playlist.tracks.length;
-    if (!wasCurrent && viewIndex >= 0 && viewIndex < current) current -= 1;
+    current = playingId
+      ? playlist.tracks.findIndex(item => item.id === playingId)
+      : -1;
     renderPlaylists();
     renderTracks();
   } catch (error) {
     console.error('Unable to remove the playlist track:', error);
     await showAppAlert(() => t('deleteTrackFailed', { error: i18n.runtimeMessage(error.message || String(error)) }));
-    if (wasCurrent) await playIndex(viewIndex);
+    if (wasCurrent) {
+      const index = playlist.tracks.findIndex(item => item.id === trackId);
+      if (index >= 0) await playIndex(index);
+    }
   }
 }
 
