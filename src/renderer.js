@@ -433,9 +433,9 @@ function visibleTracks() {
 function renderPlaylists() {
   const playlist = activePlaylist();
   if (libraryTitle) {
-    // Плейлисты могут существовать без открытого: «Плейлистов нет» было бы
-    // неправдой, поэтому пустой выбор зовёт выбрать чип.
-    libraryTitle.textContent = playlist ? playlist.name : (playlists.length ? t('selectPlaylist') : t('noPlaylists'));
+    // Заголовок панели постоянный: какой плейлист открыт, видно по активному
+    // чипу. Пустые состояния («Выбери плейлист»/«Плейлистов нет») — в списке треков.
+    libraryTitle.textContent = t('playlistsHeading');
   }
   if (renamePlaylistButton) renamePlaylistButton.hidden = !playlist;
   if (deletePlaylistButton) deletePlaylistButton.hidden = !playlist;

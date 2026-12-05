@@ -271,7 +271,8 @@ test('an empty library invites a playlist instead of a track list', () => {
   assert.equal(h.chips().length, 0, 'no playlists means no chips');
   assert.equal(h.barChildren().length, 1, 'the create button is the only row content');
   assert.equal(h.barChildren()[0].id, 'create-playlist', 'the create button stays available');
-  assert.equal(h.libraryTitle().textContent, 'noPlaylists');
+  // Заголовок панели постоянный; пустые состояния — в самом списке треков.
+  assert.equal(h.libraryTitle().textContent, 'playlistsHeading');
   assert.equal(h.importButton().disabled, true, 'import needs a selected playlist');
   assert.equal(h.importButton().title, 'importNeedsPlaylist');
   assert.equal(h.renameButton().hidden, true);
@@ -325,7 +326,7 @@ test('playlists without an open one ask to pick one', () => {
 
   // Чипы видны, значит «Плейлистов нет» — ложь: панель зовёт выбрать чип.
   assert.equal(h.chips().length, 1);
-  assert.equal(h.libraryTitle().textContent, 'selectPlaylist');
+  assert.equal(h.libraryTitle().textContent, 'playlistsHeading', 'the heading stays constant');
   assert.equal(h.importButton().disabled, true, 'import still needs an explicit playlist');
 });
 
@@ -339,7 +340,7 @@ test('restoring opens the first playlist instead of claiming there are none', as
   await h.api().restore({ selectFirst: true });
 
   assert.equal(h.activePlaylistId(), 'pl-1', 'the first library opens on startup');
-  assert.equal(h.libraryTitle().textContent, 'Вечернее');
+  assert.equal(h.libraryTitle().textContent, 'playlistsHeading', 'the heading does not name the open playlist');
   assert.equal(h.chips()[0].classes.has('active'), true);
 });
 
@@ -354,7 +355,7 @@ test('restoring keeps an already open playlist', async () => {
   await h.api().restore({ selectFirst: true });
 
   assert.equal(h.activePlaylistId(), 'pl-2', 'an explicit choice is not overridden');
-  assert.equal(h.libraryTitle().textContent, 'Альбом');
+  assert.equal(h.libraryTitle().textContent, 'playlistsHeading');
 });
 
 test('restoring re-finds the playing track by id when the stored order differs', async () => {
@@ -389,14 +390,14 @@ test('restoring clears the playing index when the track is gone', async () => {
   assert.equal(h.current(), -1, 'a vanished playing track leaves no selection');
 });
 
-test('the selected playlist names the panel and enables the import', () => {
+test('the selected playlist enables the import while the heading stays constant', () => {
   const h = harness({
     playlists: [playlistFixture('pl-1', 'Вечернее', [trackFixture('t1')])]
   });
   h.api().select('pl-1');
 
   assert.equal(h.activePlaylistId(), 'pl-1');
-  assert.equal(h.libraryTitle().textContent, 'Вечернее');
+  assert.equal(h.libraryTitle().textContent, 'playlistsHeading', 'the heading does not follow the open playlist');
   assert.equal(h.renameButton().hidden, false);
   assert.equal(h.deleteButton().hidden, false);
   assert.equal(h.importButton().disabled, false, 'a selected playlist accepts imports');
@@ -454,7 +455,7 @@ test('renaming sends the current name to the prompt and updates the view', async
   assert.equal(h.run('prompts[0].value'), 'Вечернее', 'the prompt pre-fills the current name');
   assert.deepEqual(h.bridgeCalls.renamePlaylist, [{ playlistId: 'pl-1', name: 'Новое имя' }]);
   assert.equal(h.context.playlists[0].name, 'Новое имя');
-  assert.equal(h.libraryTitle().textContent, 'Новое имя');
+  assert.equal(h.libraryTitle().textContent, 'playlistsHeading', 'renaming does not touch the constant heading');
 });
 
 test('deleting asks with the track count and then removes the playlist', async () => {
