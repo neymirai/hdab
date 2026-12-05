@@ -281,7 +281,6 @@ h2 { margin: 0; color: var(--text); font-size: 19px; line-height: 1.3; font-weig
 /* Кнопки плейлистов: ширина по самой длинной подписи обоих словарей. */
 #create-playlist { min-width: 120px; }
 #rename-playlist { min-width: 110px; }
-#delete-playlist { min-width: 122px; }
 #discover-guilds { min-width: 135px; }
 #connect { min-width: 145px; }
 #disconnect { min-width: 100px; }

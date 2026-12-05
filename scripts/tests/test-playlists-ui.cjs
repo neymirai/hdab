@@ -220,7 +220,6 @@ function harness({ playlists = [] } = {}) {
     libraryTitle: element('library-title'),
     createPlaylistButton: element('create-playlist'),
     renamePlaylistButton: element('rename-playlist'),
-    deletePlaylistButton: element('delete-playlist'),
     addFilesButton: element('add-files')
   });
   vm.runInContext(playlistBlock(), context);
@@ -252,7 +251,6 @@ function harness({ playlists = [] } = {}) {
     playlistsBar: () => element('playlists-bar'),
     libraryTitle: () => element('library-title'),
     renameButton: () => element('rename-playlist'),
-    deleteButton: () => element('delete-playlist'),
     importButton: () => element('add-files'),
     chips: () => [...element('playlists-bar').children].filter(node => node.classes.has('playlist-chip')),
     barChildren: () => [...element('playlists-bar').children],
@@ -276,7 +274,6 @@ test('an empty library invites a playlist instead of a track list', () => {
   assert.equal(h.importButton().disabled, true, 'import needs a selected playlist');
   assert.equal(h.importButton().title, 'importNeedsPlaylist');
   assert.equal(h.renameButton().hidden, true);
-  assert.equal(h.deleteButton().hidden, true);
 });
 
 test('the create button rides the chips row like the browser new-tab button', () => {
@@ -399,7 +396,6 @@ test('the selected playlist enables the import while the heading stays constant'
   assert.equal(h.activePlaylistId(), 'pl-1');
   assert.equal(h.libraryTitle().textContent, 'playlistsHeading', 'the heading does not follow the open playlist');
   assert.equal(h.renameButton().hidden, false);
-  assert.equal(h.deleteButton().hidden, false);
   assert.equal(h.importButton().disabled, false, 'a selected playlist accepts imports');
   assert.equal(h.chips()[0].classes.has('active'), true);
 });

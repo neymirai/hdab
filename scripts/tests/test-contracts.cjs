@@ -183,6 +183,17 @@ check(
     !srcCss.includes('.playlist-chip-count'),
   'no track-count / playlist-chip-count anywhere'
 );
+// Кнопки «Удалить плейлист» в тулбаре нет: плейлист удаляется только
+// крестиком справа от названия в чипе (data-remove-playlist).
+check(
+  'playlist deletion lives only on the chip close button',
+  !srcHtml.includes('id="delete-playlist"') &&
+    !srcCss.includes('#delete-playlist') &&
+    !srcRenderer.includes('delete-playlist') &&
+    srcRenderer.includes('data-remove-playlist') &&
+    /\.playlist-chip-remove\s*\{/.test(srcCss),
+  'no #delete-playlist anywhere; the chip X remains'
+);
 // Крестик в чипе центрируется гридом. Системный padding кнопки (1px 6px)
 // сужал контентную область, и иконка уезжала на 2px вправо от центра.
 check(

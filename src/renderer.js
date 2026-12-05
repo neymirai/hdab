@@ -43,7 +43,6 @@ const playlistsBar = document.getElementById('playlists-bar');
 const libraryTitle = document.getElementById('library-title');
 const createPlaylistButton = document.getElementById('create-playlist');
 const renamePlaylistButton = document.getElementById('rename-playlist');
-const deletePlaylistButton = document.getElementById('delete-playlist');
 const addFilesButton = document.getElementById('add-files');
 
 // Вкладки встроенного браузера. Изначально вкладок нет: все, включая первую,
@@ -427,9 +426,9 @@ function visibleTracks() {
   return playlist ? playlist.tracks : [];
 }
 
-// Полоса чипов, заголовок панели и кнопки переименования/удаления:
-// всё, что зависит от выбранного плейлиста, рисуется одним проходом.
-// Счётчик треков в UI не рисуется: ни в чипе, ни в тулбаре панели.
+// Полоса чипов, заголовок панели и кнопка переименования: всё, что зависит
+// от выбранного плейлиста, рисуется одним проходом. Удаление — только
+// крестиком чипа. Счётчик треков в UI не рисуется: ни в чипе, ни в тулбаре.
 function renderPlaylists() {
   const playlist = activePlaylist();
   if (libraryTitle) {
@@ -438,7 +437,6 @@ function renderPlaylists() {
     libraryTitle.textContent = t('playlistsHeading');
   }
   if (renamePlaylistButton) renamePlaylistButton.hidden = !playlist;
-  if (deletePlaylistButton) deletePlaylistButton.hidden = !playlist;
   // Импорт возможен только в выбранный плейлист: цель действия должна быть явной.
   updateAddFilesButton(playlist);
   if (!playlistsBar) return;
@@ -1314,10 +1312,6 @@ playlistsBar.addEventListener('click', event => {
 
 createPlaylistButton.addEventListener('click', () => createPlaylistWithPrompt());
 renamePlaylistButton.addEventListener('click', renameActivePlaylist);
-deletePlaylistButton.addEventListener('click', () => {
-  const playlist = activePlaylist();
-  if (playlist) deletePlaylistById(playlist.id);
-});
 
 // Порядок треков меняется перетаскиванием, как у вкладок браузера. Строки
 // перерисовываются целиком, поэтому обработчики висят на контейнере.
