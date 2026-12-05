@@ -913,6 +913,12 @@ module.exports = {
     const id = Number(webContentsId);
     const contents = webContents.fromId(id);
     if (!contents) throw new Error('Встроенная вкладка браузера не найдена или недоступна.');
+    // Проверки идут до регистрации привязки: иначе неудачный старт оставил бы
+    // обработчики вкладки и запись в browserAudioBindings без источника.
+    if (shutdownStarted()) throw new Error('Приложение закрывается.');
+    if (!captureManager || captureManager.destroyed) {
+      throw new Error('Захват звука ещё не готов.');
+    }
     // Звук всех вкладок смешивается: к уже подключённым добавляется ещё одна.
     const binding = registerBrowserAudioBinding(contents);
     browserAudioCaptureGain = clampGain(gain);

@@ -346,6 +346,29 @@ test('a restored source tells the interface it is back', async () => {
   assert.deepEqual(restored.args, [44], 'the interface learns the capture is back');
 });
 
+test('browser capture refuses a missing manager before registering the tab', () => {
+  const h = loadDomain();
+  h.contentsById.set(50, new FakeWebContents(50));
+  assert.equal(h.domain.getCaptureManager(), null);
+  assert.throws(
+    () => h.domain.startBrowserAudioCapture(50, 1),
+    /Захват звука ещё не готов/
+  );
+  assert.equal(h.domain.getBrowserAudioBindings().size, 0, 'a failed start leaves no binding behind');
+});
+
+test('browser capture refuses to start during shutdown', () => {
+  const h = loadDomain();
+  h.bringUp();
+  h.contentsById.set(51, new FakeWebContents(51));
+  h.domain.setShutdownGuard(() => true);
+  assert.throws(
+    () => h.domain.startBrowserAudioCapture(51, 1),
+    /Приложение закрывается/
+  );
+  assert.equal(h.domain.getBrowserAudioBindings().size, 0, 'shutdown starts no capture binding');
+});
+
 test('a renderer crash restarts the window and restores the desired sources', async () => {
   const h = loadDomain();
   const { manager, captureWindow } = h.bringUp();

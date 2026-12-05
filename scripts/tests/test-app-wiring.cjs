@@ -164,7 +164,7 @@ function loadApplication() {
             waitUntilReady: () => Promise.resolve(),
             get captureWindow() { return null; },
             addSource: () => Promise.resolve(),
-            stopSource() {}, setGain() {},
+            stopSource() {}, setGain() {}, destroy() {},
             get sources() { return []; }
           };
           loaded.setCaptureManager(manager);
@@ -410,6 +410,21 @@ test('the file picker imports into the selected playlist', async () => {
   // Отмена диалога — пустой результат без ошибок.
   app.setOpenDialogResult({ canceled: true, filePaths: [] });
   assert.deepEqual(await app.handlers.get('playlists:import')({ sender: window.webContents }, playlist.id), { files: [], errors: [] });
+});
+
+test('an import requested after shutdown is refused before the picker opens', async () => {
+  const app = loadApplication();
+  const window = await settleStartup(app);
+  const playlist = await app.handlers.get('playlists:create')({ sender: window.webContents }, 'Вечернее');
+  // Отменённый диалог без guard вернул бы пустой успешный импорт.
+  app.setOpenDialogResult({ canceled: true, filePaths: [] });
+  app.electron.app.emit('before-quit', { preventDefault() {} });
+
+  const picked = await app.handlers.get('playlists:import')({ sender: window.webContents }, playlist.id);
+  assert.deepEqual(picked, { files: [], errors: ['Приложение закрывается.'] });
+
+  const dropped = await app.handlers.get('playlists:import-dropped')({ sender: window.webContents }, playlist.id, []);
+  assert.deepEqual(dropped, { files: [], errors: ['Приложение закрывается.'] });
 });
 
 test('a dropped import validates each path and keeps a missing playlist honest', async () => {

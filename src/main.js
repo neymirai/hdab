@@ -317,6 +317,7 @@ ipcMain.handle('playlists:import', async (event, playlistId) => {
   if (!isTrustedWindowSender(event)) {
     throw new Error('Недопустимый источник запроса импорта файлов.');
   }
+  if (shutdownStarted) return { files: [], errors: ['Приложение закрывается.'] };
   const result = await dialog.showOpenDialog(getWindow(), {
     title: 'Добавить аудио и видеофайлы',
     properties: ['openFile', 'multiSelections'],
@@ -330,6 +331,7 @@ ipcMain.handle('playlists:import-dropped', async (event, playlistId, filePaths) 
   if (!isTrustedWindowSender(event)) {
     throw new Error('Недопустимый источник запроса импорта файлов.');
   }
+  if (shutdownStarted) return { files: [], errors: ['Приложение закрывается.'] };
   if (!Array.isArray(filePaths)) {
     return { files: [], errors: ['Не удалось прочитать перетаскиваемые файлы.'] };
   }

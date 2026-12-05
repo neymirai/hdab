@@ -14,7 +14,7 @@ suites start. The runner also compares the discovered set with `EXPECTED_SUITES`
 inside `scripts/run-tests.cjs`, so a renamed, deleted or undocumented suite fails
 the run instead of drifting out of this document.
 
-There are **31 suites**. Each is self-contained: real `src/` code is loaded into a
+There are **32 suites**. Each is self-contained: real `src/` code is loaded into a
 `vm` sandbox with fake Electron / Discord / WebAudio stubs, so no application
 data, network or display is required. The yt-dlp suite needs the downloaded
 components installed in `%APPDATA%/hdab/components` but performs no download.
@@ -100,13 +100,17 @@ directory is never deleted.
 
 ```powershell
 node .\scripts\tests\test-component-updates.cjs
+node .\scripts\tests\test-updates-ui.cjs
 ```
 
 Pure rules of the component updater: numeric version comparison for yt-dlp and
 FFmpeg, parsing of the GitHub release tag, `SHA2-512SUMS`, the FFmpeg checksum
 file, executable version output, error-code classification for the UI, and the
 safety of component-relative paths. No network, Electron or component binaries
-are required.
+are required. The interface suite slices the update status renderer and the
+check button handler out of `src/renderer.js`: the button's `disabled` state
+belongs to `renderUpdates()`, so a snapshot that comes back with a download in
+progress keeps it locked, while a failed check leaves it available for a retry.
 
 ## Component storage
 
@@ -170,8 +174,9 @@ reading back empty and every playlist-addressed channel refusing a missing
 playlist, playlists round-tripping as standalone libraries through the
 database, `discord:settings:load` reporting no profile without ever exposing
 the token, the file picker importing into the addressed playlist and a dropped
-import validating each path while keeping a missing playlist honest, browser
-capture reporting recovery for an unknown tab and accepting a known
+import validating each path while keeping a missing playlist honest, a picker or
+dropped import requested after shutdown being refused before touching the disk,
+browser capture reporting recovery for an unknown tab and accepting a known
 one, `ytdlp:download` reporting the missing profile component, update state
 and check answering without the network, and `local-audio:playing` delegating
 to the audio domain only from the application window. The audio-capture mock
@@ -402,7 +407,10 @@ gain pushed only to live sources — plus binary frames reaching the sink,
 restarted with its desired sources restored, `capture:*` IPC from a foreign
 sender being ignored, `destroy()` rejecting pending work, `waitUntilReady`
 timing out with the `capture.html` hint, and the browser reconnect backoff
-after a source error. Writing it exposed a real defect: `addSource` did not
+after a source error. `startBrowserAudioCapture` must also refuse a missing or
+destroyed manager and a closing application before it registers the tab, or a
+failed start would leave event handlers and a binding without a source. Writing
+it exposed a real defect: `addSource` did not
 re-check `destroyed` after awaiting readiness, so closing during a pending
 start raised `TypeError: Cannot read properties of null (reading 'webContents')`
 instead of a clean rejection — the test now drives exactly that race.

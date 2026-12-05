@@ -40,6 +40,7 @@ const EXPECTED_SUITES = [
   'test-token-storage.cjs',
   'test-track-drag.cjs',
   'test-track-reorder.cjs',
+  'test-updates-ui.cjs',
   'test-voice-monitoring.cjs',
   'test-ytdlp.cjs'
 ];

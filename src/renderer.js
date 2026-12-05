@@ -1621,8 +1621,9 @@ document.getElementById('updates-check').addEventListener('click', async () => {
     console.error('Component update check failed:', error);
     await showAppAlert(() => t('updatesCheckFailed', { error: i18n.runtimeMessage(error.message || String(error)) }));
   } finally {
+    // disabled принадлежит renderUpdates(): если проверка вернула снимок с
+    // идущей загрузкой, кнопка обязана остаться выключенной.
     renderUpdates();
-    checkButton.disabled = false;
   }
 });
 
