@@ -208,7 +208,7 @@ function showAppPrompt({ titleKey, value = '' }) {
 
 dialogCancel.addEventListener('click', () => closeAppDialog(false));
 dialogConfirm.addEventListener('click', () => closeAppDialog(true));
-// Enter в поле ввода подтверждает диалог, как.click по главной кнопке.
+// Enter в поле ввода подтверждает диалог, как click по главной кнопке.
 dialogInput.addEventListener('keydown', event => {
   if (event.key !== 'Enter') return;
   event.preventDefault();
@@ -454,7 +454,7 @@ function renderPlaylists() {
     const selectButton = document.createElement('button');
     selectButton.type = 'button';
     // Класс обязателен: без него кнопка получает системный фон кнопки от
-    // Chromium, и имя плейлиста оказывается наServeurном прямоугольнике.
+    // Chromium, и имя плейлиста оказывается на системном прямоугольнике.
     selectButton.className = 'playlist-chip-select';
     selectButton.dataset.playlistSelect = item.id;
     selectButton.setAttribute('aria-pressed', String(item.id === activePlaylistId));
@@ -1588,8 +1588,7 @@ document.getElementById('ytdlp-form').addEventListener('submit', async event => 
   try {
     const result = await window.hdab.downloadVideo(url);
     if (result?.ok) {
-      // В статус — только имя файла: полный путь до Загрузок известен.
-      
+      // Успех — просто «Готово»: полный путь до Загрузок известен только main-процессу.
       setYtdlpButtonKey('ytdlpButtonDone');
       setYtdlpStatusKey('ytdlpButtonDone');
     } else {

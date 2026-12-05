@@ -307,7 +307,7 @@ test('the playlists bar draws one chip per playlist without a track-count badge'
   const select = chips[0].children.find(child => child.dataset.playlistSelect === 'pl-1');
   assert.ok(select, 'the chip exposes a select button');
   // Класс кнопке обязателен: без него Chromium рисует ей свой фон кнопки,
-  // и имя плейлиста оказывается наServeurном прямоугольнике («белый фон»).
+  // и имя плейлиста оказывается на системном прямоугольнике («белый фон»).
   assert.equal(select.className, 'playlist-chip-select', 'the select button must carry its class');
   assert.equal(select.textContent, 'Вечернее', 'the chip shows only the playlist name');
   assert.ok(
