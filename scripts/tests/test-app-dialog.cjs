@@ -187,6 +187,7 @@ test('an input dialog shows the field and focuses it', () => {
   assert.equal(h.inputField().hidden, false, 'the field appears');
   assert.equal(h.inputBox().value, '', 'the field starts with the given value');
   assert.equal(h.inputBox().placeholder, '', 'the field has no example text');
+  assert.equal(h.cancelButton().hidden, false, 'an input dialog offers a visible Cancel');
   assert.equal(h.focused.at(-1), h.inputBox(), 'typing starts immediately');
   assert.equal(h.confirmButton().textContent, 'dialogOk', 'an input dialog confirms like an alert');
   h.cancelButton().emit('click');

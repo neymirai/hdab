@@ -83,6 +83,14 @@ async function main() {
   await reorderTracks(2, 0, false);
   assert.equal(playlist.tracks[context.current].id, movedId, 'the playing track follows itself across a reorder');
 
+  // Перенос другого трека не делает его играющим: подсветка и next/prev
+  // остаются на треке, который реально звучит, даже если он сдвинулся.
+  resetTracks();
+  context.current = playlist.tracks.findIndex(track => track.id === 'a'); // играет a
+  await reorderTracks(2, 0, false); // c встаёт первым, a уезжает на вторую строку
+  assert.equal(playlist.tracks[context.current].id, 'a', 'reordering another track keeps the playing selection');
+  assert.equal(context.current, 1, 'the playing index follows its track after the shift');
+
   // Пустой список и выезд за границы не ломают модель и не пишут в базу.
   resetTracks();
   const savedBefore = savedOrders.length;

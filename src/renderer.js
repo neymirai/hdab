@@ -141,7 +141,10 @@ function renderAppDialog() {
   document.getElementById('app-dialog-title').textContent = t(options.titleKey || (options.confirm ? 'confirmDeleteTitle' : 'dialogErrorTitle'));
   document.getElementById('app-dialog-message').textContent = options.message();
   dialogCancel.textContent = t('dialogCancel');
-  dialogCancel.hidden = !options.confirm;
+  // Confirm and input dialogs need a visible way out: Escape and a backdrop
+  // click are shortcuts, not the only cancellation path. An alert keeps a
+  // single OK button.
+  dialogCancel.hidden = !options.confirm && !options.input;
   dialogConfirm.textContent = t(options.confirm ? 'delete' : 'dialogOk');
   const withInput = Boolean(options.input);
   dialogField.hidden = !withInput;
@@ -406,6 +409,19 @@ function activePlaylist() {
   return activePlaylistId ? playlists.find(item => item.id === activePlaylistId) || null : null;
 }
 
+// Импорт не должен запускаться повторно, пока первый ждёт своей очереди:
+// disabled кнопки для этого не годится, потому что renderPlaylists во время
+// импорта включает её по наличию плейлиста.
+let mediaImportBusy = false;
+
+// Единственное место, где кнопка импорта получает disabled/title: занятость
+// импорта важнее выбора плейлиста и не сбрасывается промежуточной перерисовкой.
+function updateAddFilesButton(playlist) {
+  if (!addFilesButton) return;
+  addFilesButton.disabled = mediaImportBusy || !playlist;
+  addFilesButton.title = playlist ? t('importFiles') : t('importNeedsPlaylist');
+}
+
 function visibleTracks() {
   const playlist = activePlaylist();
   return playlist ? playlist.tracks : [];
@@ -425,10 +441,7 @@ function renderPlaylists() {
   if (renamePlaylistButton) renamePlaylistButton.hidden = !playlist;
   if (deletePlaylistButton) deletePlaylistButton.hidden = !playlist;
   // Импорт возможен только в выбранный плейлист: цель действия должна быть явной.
-  if (addFilesButton) {
-    addFilesButton.disabled = !playlist;
-    addFilesButton.title = playlist ? t('importFiles') : t('importNeedsPlaylist');
-  }
+  updateAddFilesButton(playlist);
   if (!playlistsBar) return;
 
   // Кнопка создания едет в конце строки, как «Новая вкладка» у вкладок
@@ -1065,13 +1078,14 @@ function selectBrowserTab(id) {
 const libraryPanel = document.getElementById('local-panel');
 
 window.hdab.onImportProgress(progress => {
-  if (addFilesButton.disabled) {
+  if (mediaImportBusy) {
     addFilesButton.textContent = t('processingFiles', progress);
   }
 });
 
 async function runMediaImport(importAction, initialButtonKey) {
-  if (addFilesButton.disabled) return;
+  if (mediaImportBusy) return;
+  mediaImportBusy = true;
   addFilesButton.disabled = true;
   addFilesButton.textContent = t(initialButtonKey);
 
@@ -1103,8 +1117,11 @@ async function runMediaImport(importAction, initialButtonKey) {
     console.error('File import failed:', error);
     await showAppAlert(() => t('importFailed', { error: i18n.runtimeMessage(error.message || String(error)) }));
   } finally {
-    addFilesButton.disabled = false;
+    mediaImportBusy = false;
     addFilesButton.textContent = t('addFiles');
+    // Прежний код безусловно включал кнопку: без плейлиста импорт оставался
+    // доступен, а во время ожидания алерта его можно было запустить повторно.
+    updateAddFilesButton(activePlaylist());
   }
 }
 
@@ -1122,6 +1139,10 @@ async function restoreLibrary({ selectFirst = false } = {}) {
     // Плейлисты приходят вместе со своими треками: общего пула нет, каждый
     // трек принадлежит ровно одному плейлисту.
     const result = await window.hdab.loadPlaylists();
+    // Порядок из базы может отличаться от показанного (например, после сбоя
+    // записи перестановки). Играющий трек запоминается по id: индекс в старом
+    // порядке после перезагрузки указывал бы на другой трек.
+    const playingId = current >= 0 ? visibleTracks()[current]?.id || null : null;
     playlists = (result.playlists || []).map(playlist => ({
       ...playlist,
       tracks: (playlist.tracks || []).map(track => ({ ...track, url: toFileUrl(track.path) })),
@@ -1137,6 +1158,10 @@ async function restoreLibrary({ selectFirst = false } = {}) {
       activePlaylistId = playlists[0].id;
       current = -1;
     }
+    const reloadedPlaylist = activePlaylist();
+    current = playingId && reloadedPlaylist
+      ? reloadedPlaylist.tracks.findIndex(track => track.id === playingId)
+      : -1;
     renderPlaylists();
     renderTracks();
   } catch (error) {
@@ -1260,10 +1285,7 @@ playlistsBar.addEventListener('click', event => {
   const selectButton = event.target.closest('[data-playlist-select]');
   if (selectButton) {
     selectPlaylist(selectButton.dataset.playlistSelect);
-    return;
   }
-  const allChip = event.target.closest('[data-playlist-chip="all"]');
-  if (allChip) selectPlaylist(null);
 });
 
 createPlaylistButton.addEventListener('click', () => createPlaylistWithPrompt());
@@ -1337,7 +1359,10 @@ list.addEventListener('dragend', () => {
 async function reorderTracks(from, to, placeAfter) {
   const view = visibleTracks();
   if (from === to || from < 0 || to < 0 || from >= view.length || to >= view.length) return;
-  const movedId = view[from].id;
+  // Играющий трек не обязан быть переносимым: current считается по его id,
+  // иначе перетаскивание любого другого трека переключало подсветку и
+  // next/prev на перетащенную строку, пока звучит прежний трек.
+  const playingId = current >= 0 ? view[current]?.id || null : null;
   // Индекс цели ищется уже после удаления: если та была ниже перемещаемого,
   // удаление сдвинуло её на одну позицию вверх. Без этого трек, поднятый
   // вверх, вставал на целую строку выше места броска.
@@ -1349,7 +1374,9 @@ async function reorderTracks(from, to, placeAfter) {
   // одинаково, поэтому переносим массив треков плейлиста.
   const [moved] = playlist.tracks.splice(from, 1);
   playlist.tracks.splice(Math.max(0, insertAt), 0, moved);
-  current = visibleTracks().findIndex(track => track.id === movedId);
+  current = playingId
+    ? visibleTracks().findIndex(track => track.id === playingId)
+    : -1;
   renderTracks();
   try {
     const result = await window.hdab.reorderPlaylistTracks(playlist.id, playlist.tracks.map(track => track.id));

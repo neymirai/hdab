@@ -35,6 +35,18 @@ function restoreBlock() {
   return rendererSource.slice(from, to);
 }
 
+// Импорт живёт ниже блока плейлистов: вырезаем его отдельно, чтобы проверить
+// независимый флаг занятости и повторный запуск во время ожидания.
+const IMPORT_START = 'async function runMediaImport(importAction, initialButtonKey) {';
+const IMPORT_END = "addFilesButton.addEventListener('click'";
+
+function importBlock() {
+  const from = rendererSource.indexOf(IMPORT_START);
+  const to = rendererSource.indexOf(IMPORT_END, from);
+  assert.ok(from >= 0 && to > from, `Missing import block boundaries: ${IMPORT_START}`);
+  return rendererSource.slice(from, to);
+}
+
 class FakeElement {
   constructor(tag, id) {
     this.tagName = tag;
@@ -180,6 +192,7 @@ function harness({ playlists = [] } = {}) {
     // промпт отдаёт строку из очереди, пустая очередь — отмена.
     showAppDialog: async () => true,
     showAppPrompt: async () => false,
+    libraryReadyPromise: Promise.resolve(),
     renderTracks: () => { renders.push(1); },
     // Плеер приходит из основного скрипта: удаление библиотеки останавливает
     // воспроизведение её треков.
@@ -201,6 +214,7 @@ function harness({ playlists = [] } = {}) {
   vm.runInContext(playlistBlock(), context);
   vm.runInContext('toFileUrl = path => "file:///" + path;', context);
   vm.runInContext(restoreBlock(), context);
+  vm.runInContext(importBlock(), context);
   vm.runInContext(`
     globalThis.__api = {
       select: id => selectPlaylist(id),
@@ -230,6 +244,7 @@ function harness({ playlists = [] } = {}) {
     chips: () => [...element('playlists-bar').children].filter(node => node.classes.has('playlist-chip')),
     barChildren: () => [...element('playlists-bar').children],
     renderPlaylists: () => run('renderPlaylists()'),
+    runImport: (action, key) => run('runMediaImport')(action, key),
     activePlaylistId: () => run('activePlaylistId'),
     current: () => run('current')
   };
@@ -325,6 +340,38 @@ test('restoring keeps an already open playlist', async () => {
 
   assert.equal(h.activePlaylistId(), 'pl-2', 'an explicit choice is not overridden');
   assert.equal(h.libraryTitle().textContent, 'Альбом');
+});
+
+test('restoring re-finds the playing track by id when the stored order differs', async () => {
+  const h = harness({
+    playlists: [playlistFixture('pl-1', 'Вечернее', [trackFixture('t1'), trackFixture('t2')])]
+  });
+  h.api().select('pl-1');
+  h.run('current = 1'); // играет t2
+  // База вернула исходный порядок после неудачной перестановки: t2 снова первый.
+  h.context.window.hdab.loadPlaylists = async () => ({
+    ok: true,
+    playlists: [playlistFixture('pl-1', 'Вечернее', [trackFixture('t2'), trackFixture('t1')])]
+  });
+  await h.api().restore();
+
+  assert.deepEqual(h.context.playlists[0].tracks.map(track => track.id), ['t2', 't1']);
+  assert.equal(h.current(), 0, 'the playing track follows its id, not the stale index');
+});
+
+test('restoring clears the playing index when the track is gone', async () => {
+  const h = harness({
+    playlists: [playlistFixture('pl-1', 'Вечернее', [trackFixture('t1'), trackFixture('t2')])]
+  });
+  h.api().select('pl-1');
+  h.run('current = 1'); // играет t2
+  h.context.window.hdab.loadPlaylists = async () => ({
+    ok: true,
+    playlists: [playlistFixture('pl-1', 'Вечернее', [trackFixture('t1')])]
+  });
+  await h.api().restore();
+
+  assert.equal(h.current(), -1, 'a vanished playing track leaves no selection');
 });
 
 test('the selected playlist names the panel and enables the import', () => {
@@ -425,4 +472,45 @@ test('deleting the open playlist stops the playback of its tracks', async () => 
   await h.api().remove('pl-1');
   assert.equal(h.activePlaylistId(), null);
   assert.equal(h.current(), -1, 'nothing keeps playing from a deleted library');
+});
+
+test('a running import cannot start twice and stays disabled across a redraw', async () => {
+  const h = harness({
+    playlists: [playlistFixture('pl-1', 'Вечернее', [trackFixture('t1')])]
+  });
+  h.api().select('pl-1');
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  let calls = 0;
+
+  const first = h.runImport(() => {
+    calls += 1;
+    return pending;
+  }, 'chooseFiles');
+  // renderPlaylists() вызывается во время импорта после добавления файлов и
+  // раньше включал кнопку по одному лишь наличию плейлиста.
+  h.renderPlaylists();
+  assert.equal(h.importButton().disabled, true, 'a redraw keeps the busy import disabled');
+
+  await h.runImport(() => {
+    calls += 1;
+    return Promise.resolve({ files: [] });
+  }, 'chooseFiles');
+  assert.equal(calls, 1, 'a second import is ignored while the first runs');
+
+  release({ files: [] });
+  await first;
+  assert.equal(h.importButton().disabled, false, 'the selected playlist re-enables import');
+});
+
+test('a finished import without a playlist leaves the button disabled', async () => {
+  const h = harness({ playlists: [] });
+  await h.runImport(
+    () => Promise.resolve({ files: [], errors: ['Плейлист не найден.'] }),
+    'chooseFiles'
+  );
+
+  assert.equal(h.importButton().disabled, true, 'import still needs a selected playlist');
+  assert.equal(h.importButton().title, 'importNeedsPlaylist');
+  assert.equal(h.alerts.length, 1, 'the failed import is surfaced');
 });

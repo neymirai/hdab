@@ -132,8 +132,10 @@ trap focus, so focus used to reach the page behind the modal), Escape closes
 as a cancellation, focus returns to the element that opened the dialog, and
 dialogs queue instead of stealing each other. Only the boundaries intercept
 Tab; an intermediate Tab belongs to the browser. The input dialog (a playlist
-name) shows its field, focuses it, resolves the trimmed value, keeps itself
-open on an empty name, accepts Enter in the field, and joins the focus cycle.
+name) shows its field, focuses it, resolves the trimmed value, offers a visible
+Cancel (Escape and the backdrop are shortcuts, not the only way out), keeps
+itself open on an empty name, accepts Enter in the field, and joins the focus
+cycle.
 
 ## Track drag and drop
 
@@ -285,7 +287,10 @@ checked by reopening the module. The interface suite slices the playlist block
 out of `src/renderer.js` against a fake DOM and a fake bridge: the empty state
 inviting a playlist instead of a track list, one chip per playlist with its
 count, the selected playlist naming the panel and enabling the import, the
-playing track following itself across libraries, creation that names and
+playing track following itself across libraries, restoring reopening the same
+playlist (or the first one on startup) and re-finding the playing track by id
+when the stored order changed, one import at a time with the button staying
+disabled while it runs, creation that names and
 selects, rename pre-filling the current name, deletion asking with the track
 count and stopping the playback of a deleted library, and a cancelled or failed
 action changing nothing. It also pins the chip's inner button class — without it
@@ -301,9 +306,10 @@ node .\scripts\tests\test-track-reorder.cjs
 Drag-and-drop reordering inside a playlist. The classic regression is the
 insertion index: the target position must be resolved after the dragged row is
 removed, so every marker placement (above/below the line, list edges) writes the
-order that the interface shows. The playing row follows its track, no-op drags
-write nothing, a failed write restores the view from the database, and the
-database receives the visible order addressed to the playlist.
+order that the interface shows. The playing row follows its track (dragging a
+different row never steals the selection), no-op drags write nothing, a failed
+write restores the view from the database, and the database receives the
+visible order addressed to the playlist.
 
 ## Saved token storage
 
