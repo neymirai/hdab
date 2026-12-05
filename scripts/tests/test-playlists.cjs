@@ -165,9 +165,20 @@ async function main() {
   const persisted = reopened.loadPlaylists();
   assert.deepEqual(persisted.map(playlist => playlist.name), ['Второе']);
   assert.equal(persisted[0].trackCount, 0);
+
+  // 8. Лимита треков в плейлисте нет: batch больше прежней константы
+  // MAX_PLAYLIST_TRACKS (1000) сохраняется целиком, сама константа убрана.
+  assert.equal(reopened.MAX_PLAYLIST_TRACKS, undefined, 'the track-limit constant is removed');
+  const bigBatch = [];
+  for (let i = 0; i < 1001; i++) bigBatch.push(importFile(`bulk-${String(i).padStart(4, '0')}.mp3`));
+  const bulk = await reopened.persistImportedPlaylistTracks(persisted[0].id, bigBatch);
+  assert.equal(bulk.tracks.length, 1001, 'no track cap: the whole batch is stored');
+  assert.deepEqual(bulk.duplicates, []);
+  assert.equal(reopened.loadPlaylists()[0].trackCount, 1001);
+
   reopened.closeSettingsDatabase();
 
-  console.log('Playlists domain test passed: standalone libraries, names, import, order and deletion.');
+  console.log('Playlists domain test passed: standalone libraries, names, import, order, deletion and no track limit.');
 }
 
 main()

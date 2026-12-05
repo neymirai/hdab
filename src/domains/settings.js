@@ -74,7 +74,7 @@ function getLibraryAudioDirectory() {
 // Версия 6 держала состав в таблице членства — она переносится в колонку.
 const SETTINGS_SCHEMA_VERSION = 7;
 const MAX_PLAYLIST_NAME_LENGTH = 100;
-const MAX_PLAYLIST_TRACKS = 1000;
+// Лимита треков в плейлисте нет: библиотека растёт свободно.
 const MAX_PLAYLISTS = 200;
 
 function settingsDatabasePaths() {
@@ -1085,7 +1085,6 @@ module.exports = {
   playlistExists,
   SETTINGS_SCHEMA_VERSION,
   MAX_PLAYLIST_NAME_LENGTH,
-  MAX_PLAYLIST_TRACKS,
   MAX_PLAYLISTS,
   settingsDatabasePaths,
   initializeSettingsDatabase,
