@@ -172,6 +172,17 @@ check(
     !/border\s*:/.test(playlistCreateHover[0]),
   '.playlist-create { background: transparent } without border, hover without border-color'
 );
+// Счётчики треков убраны из UI: ни бейджа в чипе плейлиста, ни бейджа в
+// тулбаре панели — их нет ни в разметке, ни в стилях, ни в renderer.
+check(
+  'track-count badges are removed from markup, styles and renderer',
+  !srcHtml.includes('id="track-count"') &&
+    !srcCss.includes('.track-count') &&
+    !srcRenderer.includes("getElementById('track-count')") &&
+    !srcRenderer.includes('playlist-chip-count') &&
+    !srcCss.includes('.playlist-chip-count'),
+  'no track-count / playlist-chip-count anywhere'
+);
 // Крестик в чипе центрируется гридом. Системный padding кнопки (1px 6px)
 // сужал контентную область, и иконка уезжала на 2px вправо от центра.
 check(

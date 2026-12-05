@@ -427,8 +427,9 @@ function visibleTracks() {
   return playlist ? playlist.tracks : [];
 }
 
-// Полоса чипов, заголовок панели, счётчик и кнопки переименования/удаления:
+// Полоса чипов, заголовок панели и кнопки переименования/удаления:
 // всё, что зависит от выбранного плейлиста, рисуется одним проходом.
+// Счётчик треков в UI не рисуется: ни в чипе, ни в тулбаре панели.
 function renderPlaylists() {
   const playlist = activePlaylist();
   if (libraryTitle) {
@@ -436,8 +437,6 @@ function renderPlaylists() {
     // неправдой, поэтому пустой выбор зовёт выбрать чип.
     libraryTitle.textContent = playlist ? playlist.name : (playlists.length ? t('selectPlaylist') : t('noPlaylists'));
   }
-  const count = document.getElementById('track-count');
-  if (count) count.textContent = String(visibleTracks().length);
   if (renamePlaylistButton) renamePlaylistButton.hidden = !playlist;
   if (deletePlaylistButton) deletePlaylistButton.hidden = !playlist;
   // Импорт возможен только в выбранный плейлист: цель действия должна быть явной.
@@ -459,10 +458,8 @@ function renderPlaylists() {
     selectButton.className = 'playlist-chip-select';
     selectButton.dataset.playlistSelect = item.id;
     selectButton.setAttribute('aria-pressed', String(item.id === activePlaylistId));
-    selectButton.append(
-      chipText(item.name, 'playlist-chip-name'),
-      chipText(String(item.trackCount), 'playlist-chip-count')
-    );
+    // Только имя: бейдж со счётчиком треков в чипе не рисуется.
+    selectButton.append(chipText(item.name, 'playlist-chip-name'));
     const removeButton = document.createElement('button');
     removeButton.type = 'button';
     removeButton.className = 'playlist-chip-remove';
@@ -646,8 +643,6 @@ function escapeHtml(value) {
 function renderTracks() {
   const playlist = activePlaylist();
   const view = visibleTracks();
-  const count = document.getElementById('track-count');
-  if (count) count.textContent = String(view.length);
   if (!view.length) {
     // Без плейлиста остаётся только заголовок: кнопка «+ Создать плейлист»
     // уже говорит, что делать, и вторая строка была шумом. Внутри пустого

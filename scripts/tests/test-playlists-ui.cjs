@@ -92,7 +92,7 @@ class FakeElement {
   }
   set className(value) { this.classes = new Set(String(value).split(/\s+/).filter(Boolean)); }
   get className() { return [...this.classes].join(' '); }
-  // Текст собирается из детей: подписи чипа и счётчика живут в span-ах.
+  // Текст собирается из детей: подпись чипа живёт в span.
   // Собственный текст — у листьев, которым прямая запись и нужна.
   get textContent() {
     return this.children.length ? this.children.map(child => child.textContent).join('') : this._text;
@@ -251,7 +251,6 @@ function harness({ playlists = [] } = {}) {
     api: () => context.__api,
     playlistsBar: () => element('playlists-bar'),
     libraryTitle: () => element('library-title'),
-    trackCount: () => element('track-count'),
     renameButton: () => element('rename-playlist'),
     deleteButton: () => element('delete-playlist'),
     importButton: () => element('add-files'),
@@ -273,7 +272,6 @@ test('an empty library invites a playlist instead of a track list', () => {
   assert.equal(h.barChildren().length, 1, 'the create button is the only row content');
   assert.equal(h.barChildren()[0].id, 'create-playlist', 'the create button stays available');
   assert.equal(h.libraryTitle().textContent, 'noPlaylists');
-  assert.equal(h.trackCount().textContent, '0');
   assert.equal(h.importButton().disabled, true, 'import needs a selected playlist');
   assert.equal(h.importButton().title, 'importNeedsPlaylist');
   assert.equal(h.renameButton().hidden, true);
@@ -293,7 +291,7 @@ test('the create button rides the chips row like the browser new-tab button', ()
   assert.equal(children[1].classes.has('playlist-create'), true);
 });
 
-test('the playlists bar draws one chip per playlist with its track count', () => {
+test('the playlists bar draws one chip per playlist without a track-count badge', () => {
   const h = harness({
     playlists: [
       playlistFixture('pl-1', 'Вечернее', [trackFixture('t1'), trackFixture('t2')]),
@@ -310,7 +308,11 @@ test('the playlists bar draws one chip per playlist with its track count', () =>
   // Класс кнопке обязателен: без него Chromium рисует ей свой фон кнопки,
   // и имя плейлиста оказывается наServeurном прямоугольнике («белый фон»).
   assert.equal(select.className, 'playlist-chip-select', 'the select button must carry its class');
-  assert.equal(select.textContent, 'Вечернее2');
+  assert.equal(select.textContent, 'Вечернее', 'the chip shows only the playlist name');
+  assert.ok(
+    !select.children.some(child => child.className === 'playlist-chip-count'),
+    'the chip carries no track-count badge'
+  );
   const remove = chips[0].children.find(child => child.dataset.removePlaylist === 'pl-1');
   assert.ok(remove, 'the chip exposes a remove button');
 });
@@ -324,7 +326,6 @@ test('playlists without an open one ask to pick one', () => {
   // Чипы видны, значит «Плейлистов нет» — ложь: панель зовёт выбрать чип.
   assert.equal(h.chips().length, 1);
   assert.equal(h.libraryTitle().textContent, 'selectPlaylist');
-  assert.equal(h.trackCount().textContent, '0');
   assert.equal(h.importButton().disabled, true, 'import still needs an explicit playlist');
 });
 
@@ -396,7 +397,6 @@ test('the selected playlist names the panel and enables the import', () => {
 
   assert.equal(h.activePlaylistId(), 'pl-1');
   assert.equal(h.libraryTitle().textContent, 'Вечернее');
-  assert.equal(h.trackCount().textContent, '1');
   assert.equal(h.renameButton().hidden, false);
   assert.equal(h.deleteButton().hidden, false);
   assert.equal(h.importButton().disabled, false, 'a selected playlist accepts imports');
