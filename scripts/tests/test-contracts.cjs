@@ -160,6 +160,18 @@ check(
   buttonsWithIcon.length === 2,
   buttonsWithIcon.join(', ') || 'create-playlist, new-browser-tab'
 );
+// «Создать плейлист» рисуется как «Новая вкладка»: без обводки границы и без
+// заливки — прозрачный фон, при hover меняется только фон.
+const playlistCreateBlock = srcCss.match(/\.playlist-create\s*\{[^}]*\}/);
+const playlistCreateHover = srcCss.match(/\.playlist-create:hover\s*\{[^}]*\}/);
+check(
+  'the create-playlist button has no border like the new-tab button',
+  Boolean(playlistCreateBlock && playlistCreateHover) &&
+    !/border\s*:/.test(playlistCreateBlock[0]) &&
+    /background:\s*transparent/.test(playlistCreateBlock[0]) &&
+    !/border\s*:/.test(playlistCreateHover[0]),
+  '.playlist-create { background: transparent } without border, hover without border-color'
+);
 // Крестик в чипе центрируется гридом. Системный padding кнопки (1px 6px)
 // сужал контентную область, и иконка уезжала на 2px вправо от центра.
 check(

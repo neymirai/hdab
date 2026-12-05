@@ -323,20 +323,20 @@ h2 { margin: 0; color: var(--text); font-size: 19px; line-height: 1.3; font-weig
   background: var(--surface-raised);
   overflow-x: auto; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.18) transparent;
 }
-/* Кнопка создания едет в конце строки, как «Новая вкладка»: тот же язык
-   чипа, но первым планом. Значок — обычный плюс: он читается как
-   добавление, а не как крестик закрытия. */
+/* Кнопка создания едет в конце строки и выглядит как «Новая вкладка»: без
+   обводки и заливки, прозрачный фон, hover только мягким фоном. Значок —
+   обычный плюс: он читается как добавление, а не как крестик закрытия. */
 .playlist-create {
   min-height: 28px; flex: 0 0 auto;
   display: inline-flex; align-items: center; gap: 6px;
   padding: 0 11px;
-  border: 1px solid var(--line); border-radius: 9px;
-  color: var(--muted); background: var(--btn-bg);
+  border-radius: 9px;
+  color: var(--subtle); background: transparent;
   font-size: 10px; font-weight: 650; cursor: pointer;
-  transition: background .15s ease, color .15s ease, border-color .15s ease;
+  transition: background .16s ease, color .16s ease;
 }
 .playlist-create svg { width: 13px; height: 13px; color: var(--text); stroke-width: 2.8; }
-.playlist-create:hover { color: var(--text); background: var(--btn-bg-hover); border-color: var(--btn-border-hover); }
+.playlist-create:hover { background: rgba(255,255,255,.05); color: var(--text); }
 .playlist-chip {
   min-height: 28px; flex: 0 0 auto;
   display: inline-flex; align-items: center; gap: 7px;
