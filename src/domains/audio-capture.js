@@ -1043,7 +1043,10 @@ module.exports = {
     return !idleAudioState.suspended;
   },
   restartCaptureForPlayback() {
-    if (shutdownStarted() || !idleAudioState.localPlaying) return false;
+    if (shutdownStarted()) return false;
+    // A new Discord connection must re-subscribe to the local source even if
+    // the renderer's playing flag was reset while Discord was disconnected.
+    if (isWindowAlive()) idleAudioState.localPlaying = true;
     noteAudioActivity();
     const manager = captureManager;
     if (manager && !manager.destroyed && isWindowAlive()) {

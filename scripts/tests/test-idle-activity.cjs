@@ -189,14 +189,15 @@ check('idle suspends after local pause',
   captureCalls.suspend === suspendBefore + 1,
   `suspend calls=${captureCalls.suspend}`);
 
-// Reconnect resumes idle capture when the renderer still reports active playback.
+// Connect Bot resubscribes the live local source even if the playback flag was reset.
 I.setCaptureManager(fakeManager);
-I.getIdleState().localPlaying = true;
+I.getIdleState().localPlaying = false;
 I.getIdleState().suspended = true;
 const stopSourceBeforeReconnect = captureCalls.stopSource;
 I.restartCaptureForPlayback();
-check('Discord reconnect restarts local capture while playback is active',
+check('Discord reconnect restarts local capture after the playing flag was reset',
   captureCalls.stopSource === stopSourceBeforeReconnect + 1 &&
+  I.getIdleState().localPlaying === true &&
   I.getIdleState().suspended === false,
   `addSource=${captureCalls.addSource}`);
 
