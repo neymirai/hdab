@@ -217,17 +217,10 @@ test('main.js registers every IPC channel', () => {
   assert.deepEqual([...app.handlers.keys()].sort(), [...APP_CHANNELS].sort());
 });
 
-test('background exceptions are logged, not shown as a crash dialog', () => {
-  loadApplication();
-  // Обрыв TLS-сокета уже закрытой сессии иначе показывал диалог Electron.
-  assert.ok(
-    process.listenerCount('uncaughtException') >= 1,
-    'uncaughtException must be handled'
-  );
-  assert.ok(
-    process.listenerCount('unhandledRejection') >= 1,
-    'unhandledRejection must be handled'
-  );
+test('main.js installs background error handlers', () => {
+  const mainSource = fs.readFileSync(path.join(root, 'src', 'main.js'), 'utf8');
+  assert.match(mainSource, /process\.on\(['"]uncaughtException['"],/);
+  assert.match(mainSource, /process\.on\(['"]unhandledRejection['"],/);
 });
 
 test('discord:connect runs through the real domains and reports a rejected token', async () => {

@@ -95,6 +95,24 @@ function createWindow() {
 
   const mainWindow = win;
   const mainContents = mainWindow.webContents;
+  mainContents.on('before-input-event', (event, input) => {
+    if (!input.control && !input.meta) return;
+    if (input.type !== 'keyDown') return;
+
+    const key = String(input.key || '').toLowerCase();
+    const zoomKey = input.code === 'NumpadAdd' || input.code === 'NumpadSubtract'
+      || ['+', '=', '-', '_', '0'].includes(key);
+    if (!zoomKey) return;
+
+    if (key === '0') {
+      mainContents.setZoomFactor(1);
+    } else if (key === '-' || key === '_' || input.code === 'NumpadSubtract') {
+      mainContents.setZoomFactor(Math.max(0.5, mainContents.getZoomFactor() - 0.1));
+    } else {
+      mainContents.setZoomFactor(Math.min(2, mainContents.getZoomFactor() + 0.1));
+    }
+    event.preventDefault();
+  });
   // Аудио-домен инициализируется раньше окна: передаём окно ему сейчас.
   setAudioMainWindow(mainWindow);
   setMediaMainWindow(mainWindow);
