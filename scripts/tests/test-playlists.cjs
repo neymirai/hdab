@@ -64,6 +64,13 @@ function importFile(name) {
   return { name, path: filePath, sourcePath: filePath };
 }
 
+function managedImport(name) {
+  const filePath = path.join(userDataPath, 'library', 'extracted', name);
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, 'managed audio');
+  return { name, path: filePath, sourcePath: path.join(sourcesDirectory, `${name}.mp4`), managedFile: true, extractedFromVideo: true };
+}
+
 async function main() {
   const I = require(path.join(root, 'src', 'domains', 'settings.js'));
   await I.initializeSettingsDatabase();
@@ -139,6 +146,25 @@ async function main() {
   // Уже удалённый трек — отчёт, а не ошибка.
   const again = await I.removePlaylistTrack(second.id, victimId);
   assert.equal(again.removed, false);
+
+  // Managed audio is removed with its track; imported originals are untouched.
+  const managedTrack = await I.persistImportedPlaylistTracks(second.id, [managedImport('single.flac')]);
+  const managedPath = managedTrack.tracks[0].path;
+  await I.removePlaylistTrack(second.id, managedTrack.tracks[0].id);
+  assert.equal(fs.existsSync(managedPath), false, 'a removed managed file is cleaned up');
+
+  // A managed path shared by another row is kept until its last reference is removed.
+  const sharedPath = path.join(userDataPath, 'library', 'extracted', 'shared.flac');
+  fs.writeFileSync(sharedPath, 'shared managed audio');
+  const sharedSource = path.join(sourcesDirectory, 'shared-video.mp4');
+  const sharedTracks = await I.persistImportedPlaylistTracks(second.id, [
+    { name: 'shared-a.flac', path: sharedPath, sourcePath: `${sharedSource}-a`, managedFile: true },
+    { name: 'shared-b.flac', path: sharedPath, sourcePath: `${sharedSource}-b`, managedFile: true }
+  ]);
+  await I.removePlaylistTrack(second.id, sharedTracks.tracks[0].id);
+  assert.equal(fs.existsSync(sharedPath), true, 'a shared managed file remains while referenced');
+  await I.removePlaylistTrack(second.id, sharedTracks.tracks[1].id);
+  assert.equal(fs.existsSync(sharedPath), false, 'a shared managed file is removed after its last reference');
 
   // 6. Переименование и удаление.
   await I.renamePlaylist(created.id, 'Танцевальное');

@@ -61,6 +61,17 @@ function getFfmpegExecutable() {
   }
 }
 
+async function copyAudioIntoLibrary(sourcePath) {
+  const outputDirectory = getLibraryAudioDirectory();
+  await fs.promises.mkdir(outputDirectory, { recursive: true });
+  if (shutdownGuard()) throw new Error('Приложение закрывается.');
+
+  const extension = path.extname(sourcePath).toLowerCase();
+  const outputPath = path.join(outputDirectory, `audio-${randomBytes(12).toString('hex')}${extension}`);
+  await fs.promises.copyFile(sourcePath, outputPath, fs.constants.COPYFILE_EXCL);
+  return outputPath;
+}
+
 async function extractAudioFromVideo(sourcePath) {
   const ffmpegPath = getFfmpegExecutable();
   const outputDirectory = getLibraryAudioDirectory();
@@ -256,7 +267,18 @@ async function processMediaImportPaths(inputPaths) {
         errors.push(`${fileName}: ${error.message}`);
       }
     } else {
-      files.push({ path: filePath, sourcePath: filePath, name: fileName, extractedFromVideo: false, managedFile: false });
+      try {
+        const copiedPath = await copyAudioIntoLibrary(filePath);
+        files.push({
+          path: copiedPath,
+          sourcePath: filePath,
+          name: fileName,
+          extractedFromVideo: false,
+          managedFile: true
+        });
+      } catch (error) {
+        errors.push(`${fileName}: Не удалось скопировать файл в библиотеку: ${error.message}`);
+      }
     }
   }
 

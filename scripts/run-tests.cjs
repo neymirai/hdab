@@ -23,6 +23,7 @@ const EXPECTED_SUITES = [
   'test-contracts.cjs',
   'test-discord-discovery.cjs',
   'test-discord-lifecycle.cjs',
+  'test-gateway-recovery.cjs',
   'test-discord-picker.cjs',
   'test-discord-rest-retries.cjs',
   'test-domain-imports.cjs',

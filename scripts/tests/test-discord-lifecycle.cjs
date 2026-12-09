@@ -211,6 +211,7 @@ function harness(harnessOptions = {}) {
   const connectCallable = `${connectFn}\nglobalThis.connectDiscord = connectDiscord;`;
   vm.runInContext(
     `let discordClient = null;
+    let handleGatewayLoss = () => {};
     const BOT_REMOVED_FROM_CHANNEL_MESSAGE = ${BOT_REMOVED_FROM_CHANNEL_MESSAGE};
 
     // Аксессоры состояния сессии (API домена). Переменные, к которым они
@@ -229,7 +230,7 @@ function harness(harnessOptions = {}) {
     const getLastExternalVoiceEnd = () => lastExternalVoiceEnd;
     ${PHASE_TIMEOUTS}
     ${clientTokenHelpers}
-${voiceRecovery}\n${voiceState}\n${disconnect}\n${clientMonitoring}\n${tokenHelpers}\n${discoveryAbort}\n${connectCallable}`,
+${voiceRecovery}\n${voiceState}\nconst clearGatewayRecoveryHook = () => {};\nconst notifyGatewayLoss = event => handleGatewayLoss(event);\n${disconnect}\n${clientMonitoring}\n${tokenHelpers}\n${discoveryAbort}\n${connectCallable}`,
     context
   );
   // Проводка инъекций повторяет main.js: домен получает слой статусов и

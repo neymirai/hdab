@@ -35,7 +35,7 @@
       setCurrent(index);
       audio.src = view[index].url;
       controls.trackName.textContent = view[index].name;
-      setPlayerSubtitle(view[index].extractedFromVideo ? 'audioExtractedSubtitle' : 'localLibrarySubtitle');
+      setPlayerSubtitle(view[index].extractedFromVideo ? 'audioExtractedSubtitle' : 'libraryAudioSubtitle');
       renderTracks();
       try {
         await audio.play();

@@ -121,7 +121,7 @@
       list.innerHTML = view.map((track, index) => {
         const sourceLabel = !track.available
           ? t('fileMissing')
-          : (track.extractedFromVideo ? t('extractedAudio') : t('localFile'));
+          : (track.extractedFromVideo ? t('extractedAudio') : t('libraryFile'));
         return `<div class="track ${index === current ? 'selected' : ''} ${track.available ? '' : 'missing'}" data-index="${index}" data-track-id="${escapeHtml(track.id)}" draggable="true">
           <span class="track-num">${String(index + 1).padStart(2, '0')}</span>
           <span class="track-title">${escapeHtml(track.name)}</span>

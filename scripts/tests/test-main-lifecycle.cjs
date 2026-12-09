@@ -157,6 +157,7 @@ async function testShutdown({ first, rejectSettings = false, networkTimeout = tr
   app.quit = () => { quits++; };
   const context = vm.createContext({
     app, shutdownStarted: false, shutdownComplete: false,
+    cancelGatewayRecovery() {},
     settingsMutationQueue: settings.promise,
     settingsMutationPromise: () => settings.promise,
     stopActiveFfmpegProcesses: () => { calls.push('ffmpeg'); return ffmpeg.promise; },

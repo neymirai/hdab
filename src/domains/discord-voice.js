@@ -41,12 +41,25 @@ const {
 let publishDiscordState = () => {};
 let resetDiscordState = () => {};
 let getIdleState = () => ({ suspended: false });
+let handleGatewayLoss = () => {};
 function setStatusHooks(hooks = {}) {
   if (hooks.publishDiscordState) publishDiscordState = hooks.publishDiscordState;
   if (hooks.resetDiscordState) resetDiscordState = hooks.resetDiscordState;
 }
 function setIdleHooks(hooks = {}) {
   if (hooks.getIdleState) getIdleState = hooks.getIdleState;
+}
+function clearGatewayRecoveryHook() {
+  handleGatewayLoss({ type: 'sessionEnded' });
+}
+function notifyGatewayLoss(event) {
+  handleGatewayLoss(event);
+}
+function notifyGatewayResume() {
+  handleGatewayLoss({ type: 'resumed' });
+}
+function setGatewayRecoveryHook(hook) {
+  handleGatewayLoss = typeof hook === 'function' ? hook : () => {};
 }
 
 // Параметры кодека для музыки. Без явной настройки libopus работает на своих
@@ -82,20 +95,23 @@ function publishReconnecting() {
   });
 }
 
-function failVoiceRecovery() {
-  const attempts = voiceReconnect?.attempts ?? 0;
-  clearVoiceReconnect();
-  console.error(`Voice connection recovery gave up after ${attempts} rejoin attempt(s).`);
-  publishDiscordState({
-    phase: 'error',
-    code: 'voiceLost',
-    message: 'Голосовое соединение потеряно. Нажми «Подключить бота», чтобы повторить подключение.',
-    audio: 'failed'
-  });
+function onVoiceRecoveryDeadline() {
+  if (!voiceReconnect) return;
+  voiceReconnect.deadlineTimer = null;
+  // The Discord gateway may recover independently while the voice transport
+  // remains wedged. Re-arm a bounded retry loop instead of ending the session;
+  // explicit user disconnect and Discord's 4014 close still stop recovery.
+  if (!voiceReconnect.rejoinArmed) {
+    voiceReconnect.rejoinArmed = true;
+    scheduleVoiceRejoinAttempt();
+  }
+  publishReconnecting();
+  voiceReconnect.deadlineTimer = setTimeout(onVoiceRecoveryDeadline, VOICE_RECONNECT_GRACE_MS);
+  voiceReconnect.deadlineTimer.unref?.();
 }
 
-// Одна попытка rejoin внутри окна восстановления. Первая — сразу (транспорт
-// уже мёртв, ждать нечего), дальше — каждые VOICE_RECONNECT_INTERVAL_MS.
+// Keep retrying while the user still intends to be connected. Exponential
+// backoff is capped to avoid hammering Discord during a long internet outage.
 function scheduleVoiceRejoinAttempt() {
   if (!voiceReconnect) return;
   clearTimeout(voiceReconnect.attemptTimer);
@@ -108,9 +124,11 @@ function scheduleVoiceRejoinAttempt() {
   } catch (error) {
     console.error('Voice rejoin attempt failed:', error);
   }
-  if (!sent) console.warn(`Voice rejoin attempt ${voiceReconnect.attempts}/${VOICE_RECONNECT_MAX_ATTEMPTS} was not accepted.`);
-  if (voiceReconnect && voiceReconnect.attempts < VOICE_RECONNECT_MAX_ATTEMPTS) {
-    voiceReconnect.attemptTimer = setTimeout(scheduleVoiceRejoinAttempt, VOICE_RECONNECT_INTERVAL_MS);
+  if (!sent) console.warn(`Voice rejoin attempt ${voiceReconnect.attempts} was not accepted.`);
+  if (voiceReconnect) {
+    const delay = Math.min(VOICE_RECONNECT_MAX_INTERVAL_MS,
+      VOICE_RECONNECT_INTERVAL_MS * (2 ** Math.min(voiceReconnect.attempts - 1, 5)));
+    voiceReconnect.attemptTimer = setTimeout(scheduleVoiceRejoinAttempt, delay);
     voiceReconnect.attemptTimer.unref?.();
   }
 }
@@ -128,7 +146,7 @@ function beginVoiceRecovery(kind) {
   }
   voiceReconnect = { attempts: 0, deadlineTimer: null, attemptTimer: null, rejoinArmed: kind === 'disconnected' };
   publishReconnecting();
-  voiceReconnect.deadlineTimer = setTimeout(failVoiceRecovery, VOICE_RECONNECT_GRACE_MS);
+  voiceReconnect.deadlineTimer = setTimeout(onVoiceRecoveryDeadline, VOICE_RECONNECT_GRACE_MS);
   voiceReconnect.deadlineTimer.unref?.();
   if (kind === 'disconnected') scheduleVoiceRejoinAttempt();
 }
@@ -156,7 +174,7 @@ let opusPipelineGeneration = 0;
 // сама не восстановится, поэтому шлём rejoin() с ограниченными попытками.
 const VOICE_RECONNECT_GRACE_MS = 12_000;
 const VOICE_RECONNECT_INTERVAL_MS = 3_000;
-const VOICE_RECONNECT_MAX_ATTEMPTS = 4;
+const VOICE_RECONNECT_MAX_INTERVAL_MS = 30_000;
 // null вне окна восстановления; иначе { attempts, deadlineTimer, attemptTimer, rejoinArmed }.
 let voiceReconnect = null;
 let discordDisconnecting = false;
@@ -297,6 +315,7 @@ function attachDiscordClientMonitoring(client, generation) {
   client.on('invalidated', () => {
     if (!isCurrent()) return;
     if (voiceSessionTerminated) return;
+    notifyGatewayLoss({ type: 'sessionEnded' });
     voiceSessionTerminated = true;
     clearVoiceReconnect();
     lastExternalVoiceEnd = {
@@ -324,17 +343,22 @@ function attachDiscordClientMonitoring(client, generation) {
     });
   });
 
-  client.on('shardDisconnect', () => {
+  client.on('shardDisconnect', (event, shardId) => {
     if (!isCurrent() || !voiceConnection || !readyVoiceConnections.has(voiceConnection)) return;
-    // Шард ушёл в офлайн. Голосовой транспорт живёт на отдельных UDP-пакетах
-    // и может пережить это сам; если нет — voice stateChange придёт следом.
-    // Показываем нейтральное «Переподключение…» без таймеров: shardResume
-    // вернёт статус в connected, либо голосовой переход решит судьбу окна.
+    const closeCode = event?.code;
+    if (closeCode === 4004 || closeCode === 4013 || closeCode === 4014) {
+      notifyGatewayLoss({ type: 'sessionEnded' });
+      return;
+    }
+    // Discord Gateway resumes itself in normal cases. A separate main-process
+    // watchdog may replace the client if the shard stays offline too long.
     publishReconnecting();
+    notifyGatewayLoss({ type: 'disconnect', client, generation, shardId, closeCode });
   });
 
   client.on('shardResume', () => {
     if (!isCurrent()) return;
+    notifyGatewayResume();
     if (voiceConnection?.state.status === VoiceConnectionStatus.Ready) {
       const channelName = currentChannel?.name || '';
       publishDiscordState({
@@ -357,6 +381,7 @@ function attachDiscordClientMonitoring(client, generation) {
     if (voiceSessionTerminated) return;
 
     voiceSessionTerminated = true;
+    notifyGatewayLoss({ type: 'sessionEnded' });
     clearVoiceReconnect();
     disposeOpusPipeline();
     try { audioPlayer?.stop(true); } catch {}
@@ -561,6 +586,7 @@ function disconnectDiscord() {
   abortDiscordDiscovery();
   const generation = cancelDiscordConnect();
   voiceSessionTerminated = false;
+  clearGatewayRecoveryHook();
   return queueDiscordOperation(async () => {
     await disposeDiscordSession();
     lastExternalVoiceEnd = null;
@@ -672,6 +698,7 @@ function resumePlayer() {
 module.exports = {
   setStatusHooks,
   setIdleHooks,
+  setGatewayRecoveryHook,
   onPcmFrame,
   warmUpOpusEncoder,
   createOpusPipeline,

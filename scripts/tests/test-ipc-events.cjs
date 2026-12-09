@@ -101,6 +101,12 @@ test('import reports progress for every file it accepts', async () => {
   const result = await mediaImport.importAndPersistMediaPaths(files, playlist.id);
   assert.equal(result.errors.length, 0, JSON.stringify(result.errors));
   assert.equal(result.files.length, 3);
+  for (const track of result.files) {
+    assert.equal(track.managedFile, true, 'imported audio is stored as an app-managed copy');
+    assert.notEqual(track.path, track.sourcePath, 'playback uses the managed copy, not the source path');
+    assert.equal(fs.readFileSync(track.path, 'utf8'), 'audio-bytes');
+  }
+  assert.ok(files.every(filePath => fs.existsSync(filePath)), 'original audio files remain untouched');
 
   assert.deepEqual(
     sent.map(entry => ({ channel: entry.channel, payload: entry.payload })),

@@ -1036,6 +1036,26 @@ module.exports = {
     return { ok: true };
   },
   clearAllBrowserAudioBindings,
+  resumeCaptureForPlayback() {
+    if (shutdownStarted() || !idleAudioState.localPlaying) return false;
+    noteAudioActivity();
+    ensureLocalAudioCapture();
+    return !idleAudioState.suspended;
+  },
+  restartCaptureForPlayback() {
+    if (shutdownStarted() || !idleAudioState.localPlaying) return false;
+    noteAudioActivity();
+    const manager = captureManager;
+    if (manager && !manager.destroyed && isWindowAlive()) {
+      const contents = mainContents();
+      const id = Number(contents.id);
+      manager.stopSource(id, { keepDesired: true });
+      attachLocalAudioCapture(contents);
+    } else {
+      ensureLocalAudioCapture();
+    }
+    return !idleAudioState.suspended;
+  },
   handleLocalAudioPlaying(playing) {
     // IPC приходит от событий play/pause/ended/error элемента <audio>: это
     // самый ранний сигнал о локальном плеере, его и держим в флаге. Флаг

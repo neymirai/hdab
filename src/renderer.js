@@ -185,7 +185,7 @@ function renderPlayer() {
     if (currentSubtitleKey) {
       document.getElementById('track-subtitle').textContent = t(currentSubtitleKey);
     } else {
-      currentSubtitleKey = view[current].extractedFromVideo ? 'audioExtractedSubtitle' : 'localLibrarySubtitle';
+      currentSubtitleKey = view[current].extractedFromVideo ? 'audioExtractedSubtitle' : 'libraryAudioSubtitle';
       document.getElementById('track-subtitle').textContent = t(currentSubtitleKey);
     }
   }

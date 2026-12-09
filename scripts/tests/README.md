@@ -312,6 +312,18 @@ channel IDs deliberately are not), save-failure tolerance, cancellation of a
 superseded attempt, shutdown ordering, a kick/move stopping the connection with
 the unified message, and a kick landing during the initial join.
 
+## Gateway full-session recovery
+
+```powershell
+node .\\scripts\\tests\\test-gateway-recovery.cjs
+```
+
+A Gateway outage gets a 15 s grace period for discord.js resume; success cancels
+replacement. A persistent outage reconnects using the token held in main and the
+current process-only guild/channel target. Transient errors retry with exponential
+backoff capped at 30 s. Manual disconnect, shutdown, invalid credentials,
+invalidated sessions, kicks/moves and missing session data never retry.
+
 ## Voice connection monitoring
 
 ```powershell

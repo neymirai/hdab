@@ -45,6 +45,10 @@ const {
 
 // --- Инъекции из main-процесса ---
 let shutdownGuard = () => false;
+let connectionTarget = null;
+function getConnectionTarget() {
+  return connectionTarget ? { ...connectionTarget } : null;
+}
 // Слой статусов — изменяемый объект, и все вызовы идут через statusLayer.* .
 // Прежняя деструктуризация `const { publishDiscordState } = new Proxy(...)`
 // захватывала no-op заглушки в момент загрузки модуля: setStatusLayer из
@@ -289,7 +293,20 @@ async function connectDiscord(details = {}) {
 
         // Realtime PCM is converted to Opus only after the voice transport is Ready.
         createOpusPipeline();
+        connectionTarget = {
+          guildId,
+          channelId,
+          guildName: guild.name || guildId,
+          channelName: channel.name || channelId
+        };
         const channelName = channel.name || channel.id;
+        statusLayer.publishDiscordState({
+          phase: 'connected',
+          guild: { id: guild.id, name: guild.name || guild.id },
+          channel: { id: channel.id, name: channelName },
+          audio: 'ok',
+          attempt: 0
+        });
         if (!manualConnection) {
           const message = `Подключено к ${channelName}.`;
           statusLayer.publishDiscordState({
@@ -396,6 +413,7 @@ async function connectDiscord(details = {}) {
 
 module.exports = {
   connectDiscord,
+  getConnectionTarget,
   setStatusLayer,
   setShutdownGuard
 };

@@ -97,7 +97,7 @@ class FakeContents extends EventEmitter {
   isCurrentlyAudible() { return this.audible; }
 }
 
-const captureCalls = { releaseLive: 0, suspend: 0, resume: 0, restore: 0, addSource: 0 };
+const captureCalls = { releaseLive: 0, suspend: 0, resume: 0, restore: 0, addSource: 0, stopSource: 0 };
 const fakeManager = {
   sources: new Set(),
   pendingSources: new Map(),
@@ -106,8 +106,12 @@ const fakeManager = {
   suspendCapture() { captureCalls.suspend += 1; },
   resumeCapture() { captureCalls.resume += 1; },
   restoreDesiredSources() { captureCalls.restore += 1; },
-  stopSource() {},
-  addSource() { captureCalls.addSource += 1; return Promise.resolve(); }
+  stopSource(id, options) {
+    captureCalls.stopSource += 1;
+    this.sources.delete(Number(id));
+    if (!options?.keepDesired) this.desiredSources.delete(Number(id));
+  },
+  addSource(contents) { captureCalls.addSource += 1; this.sources.add(Number(contents.id)); return Promise.resolve(); }
 };
 I.setCaptureManager(fakeManager);
 
@@ -185,15 +189,16 @@ check('idle suspends after local pause',
   captureCalls.suspend === suspendBefore + 1,
   `suspend calls=${captureCalls.suspend}`);
 
-// Возобновление локального плеера поднимает захват и «дозванивается» до
-// локального источника, если он потерялся.
-const addSourceBefore = captureCalls.addSource;
-I.handleLocalAudioPlaying(true);
-check('resume re-attaches the local source',
-  captureCalls.addSource === addSourceBefore + 1 &&
-  captureCalls.resume > 0 &&
+// Reconnect resumes idle capture when the renderer still reports active playback.
+I.setCaptureManager(fakeManager);
+I.getIdleState().localPlaying = true;
+I.getIdleState().suspended = true;
+const stopSourceBeforeReconnect = captureCalls.stopSource;
+I.restartCaptureForPlayback();
+check('Discord reconnect restarts local capture while playback is active',
+  captureCalls.stopSource === stopSourceBeforeReconnect + 1 &&
   I.getIdleState().suspended === false,
-  `addSource=${captureCalls.addSource} resume=${captureCalls.resume}`);
+  `addSource=${captureCalls.addSource}`);
 
 const failures = results.filter(r => !r.ok);
 for (const r of results) {

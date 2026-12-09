@@ -675,7 +675,7 @@ async function deletePlaylist(playlistId) {
       throw error;
     }
     for (const track of tracks) {
-      if (!track.managedFile) continue;
+      if (!track.managedFile || await isManagedLibraryPathReferenced(track.path)) continue;
       try { await safeRemoveManagedLibraryFile(track.path); }
       catch (error) { console.warn('Could not delete extracted library audio:', error); }
     }
@@ -820,7 +820,7 @@ async function removePlaylistTrack(playlistId, trackId) {
       throw error;
     }
 
-    if (record.managedFile) {
+    if (record.managedFile && !(await isManagedLibraryPathReferenced(record.path))) {
       try { await safeRemoveManagedLibraryFile(record.path); }
       catch (error) { console.warn('Could not delete extracted library audio:', error); }
     }
@@ -859,6 +859,13 @@ async function reorderPlaylistTracks(playlistId, orderedIds) {
     }
     return { ok: true, order: ids };
   });
+}
+
+async function isManagedLibraryPathReferenced(filePath) {
+  if (!settingsDb) return true;
+  const resolvedPath = path.resolve(String(filePath));
+  const rows = settingsDb.exec('SELECT playback_path FROM library_tracks WHERE managed_file = 1');
+  return (rows[0]?.values || []).some(([storedPath]) => path.resolve(String(storedPath)) === resolvedPath);
 }
 
 async function safeRemoveManagedLibraryFile(filePath) {

@@ -59,6 +59,8 @@ const {
   stopBrowserAudioCapture,
   setBrowserAudioVolume,
   handleLocalAudioPlaying,
+  resumeCaptureForPlayback,
+  restartCaptureForPlayback,
   resetLocalAudioState: resetAudioState,
   isRegisteredAudioSource
 } = audioDomain;
@@ -97,6 +99,7 @@ const {
   setIdleHooks: setVoiceIdleHooks,
   onPcmFrame,
   disconnectDiscord,
+  setGatewayRecoveryHook,
   pausePlayer,
   resumePlayer,
   warmUpOpusEncoder
@@ -111,7 +114,8 @@ const discordClientDomain = require('./domains/discord-client.js');
 const {
   discoverDiscordGuilds,
   discoverDiscordChannels,
-  queueDiscordOperation
+  queueDiscordOperation,
+  getDiscordClientToken
 } = discordClientDomain;
 
 // Домен подключения к Discord: токен → сервер → права → голос → профиль.
@@ -134,6 +138,95 @@ componentUpdatesDomain.setShutdownGuard(() => shutdownStarted);
 
 let shutdownStarted = false;
 let shutdownComplete = false;
+let gatewayRecoveryTimer = null;
+let gatewayRecoveryAttempt = 0;
+let gatewayRecoveryTargetClient = null;
+let gatewayRecoveryDisabled = false;
+const GATEWAY_RECOVERY_GRACE_MS = 15_000;
+const GATEWAY_RECOVERY_RETRY_BASE_MS = 3_000;
+const GATEWAY_RECOVERY_RETRY_MAX_MS = 30_000;
+
+function cancelGatewayRecovery({ disable = false } = {}) {
+  if (gatewayRecoveryTimer) clearTimeout(gatewayRecoveryTimer);
+  gatewayRecoveryTimer = null;
+  gatewayRecoveryTargetClient = null;
+  gatewayRecoveryAttempt = 0;
+  gatewayRecoveryDisabled = disable;
+}
+
+setGatewayRecoveryHook(event => {
+  if (event?.type === 'manualDisconnect' || event?.type === 'sessionEnded') {
+    cancelGatewayRecovery({ disable: true });
+    return;
+  }
+  if (event?.type === 'resumed') {
+    cancelGatewayRecovery();
+    return;
+  }
+  if (event?.type !== 'disconnect' || shutdownStarted || gatewayRecoveryDisabled) return;
+  if (gatewayRecoveryTargetClient !== event.client) {
+    cancelGatewayRecovery();
+    gatewayRecoveryTargetClient = event.client;
+  }
+  if (gatewayRecoveryTimer) clearTimeout(gatewayRecoveryTimer);
+  gatewayRecoveryTimer = setTimeout(() => runGatewayRecovery(event), GATEWAY_RECOVERY_GRACE_MS);
+  gatewayRecoveryTimer.unref?.();
+});
+
+async function runGatewayRecovery(event) {
+  gatewayRecoveryTimer = null;
+  if (shutdownStarted || gatewayRecoveryDisabled) return;
+  if (event.client && gatewayRecoveryTargetClient !== event.client) return;
+  if (!event.client && event.generation !== discordClientDomain.getDiscordGeneration()) return;
+  if (event.client?.ws?.status === 0) {
+    gatewayRecoveryTimer = setTimeout(() => runGatewayRecovery(event), GATEWAY_RECOVERY_GRACE_MS);
+    gatewayRecoveryTimer.unref?.();
+    return;
+  }
+  const target = event.target || discordConnectDomain.getConnectionTarget();
+  const token = event.token || getDiscordClientToken(event.client);
+  if (!target || !token) {
+    cancelGatewayRecovery({ disable: true });
+    return;
+  }
+  const delay = Math.min(GATEWAY_RECOVERY_RETRY_MAX_MS,
+    GATEWAY_RECOVERY_RETRY_BASE_MS * (2 ** Math.min(gatewayRecoveryAttempt, 4)));
+  gatewayRecoveryAttempt += 1;
+  publishDiscordState({
+    phase: 'reconnecting',
+    code: 'botReconnecting',
+    message: 'Переподключение к голосовому каналу…',
+    audio: 'recovering',
+    attempt: gatewayRecoveryAttempt
+  });
+  const retryEvent = {
+    type: 'disconnect',
+    client: null,
+    target,
+    token,
+    generation: discordClientDomain.getDiscordGeneration()
+  };
+  const result = await connectDiscord({
+    token,
+    guildId: target.guildId,
+    channelId: target.channelId,
+    connectionMode: 'auto'
+  });
+  if (result?.ok) {
+    restartCaptureForPlayback();
+    cancelGatewayRecovery();
+    return;
+  }
+  if (result?.cancelled || shutdownStarted || gatewayRecoveryDisabled) return;
+  if (['discordTokenInvalid', 'discordSessionInvalidated', 'botKickedFromChannel', 'botMovedToChannel', 'voiceLost'].includes(result?.code)) {
+    cancelGatewayRecovery({ disable: true });
+    return;
+  }
+  gatewayRecoveryTargetClient = null;
+  gatewayRecoveryDisabled = false;
+  gatewayRecoveryTimer = setTimeout(() => runGatewayRecovery(retryEvent), delay);
+  gatewayRecoveryTimer.unref?.();
+}
 // The capture renderer uses a dedicated secure origin so Chromium permission
 // checks can identify it even when Electron supplies a null WebContents.
 // URL страницы захвата живёт в аудио-домене: главному процессу остаются
@@ -312,6 +405,7 @@ app.on('before-quit', event => {
   event.preventDefault();
   if (shutdownStarted) return;
   shutdownStarted = true;
+  cancelGatewayRecovery({ disable: true });
 
   const ffmpegCleanup = stopActiveFfmpegProcesses();
   const componentUpdatesCleanup = componentUpdatesDomain.abortActiveOperations();
@@ -616,10 +710,17 @@ ipcMain.handle('discord:connect', async (event, details = {}) => {
   if (!isTrustedWindowSender(event)) {
     throw new Error('Недопустимый источник запроса подключения Discord.');
   }
+  cancelGatewayRecovery();
   if (shutdownStarted) {
     return { ok: false, cancelled: false, saved: false, code: 'applicationClosing', message: 'Приложение закрывается.' };
   }
-  return connectDiscord(details);
+  const result = await connectDiscord(details);
+  if (result?.ok) {
+    // A fresh Discord audio player needs a fresh live source subscription,
+    // even if the local renderer never emitted another play event.
+    restartCaptureForPlayback();
+  }
+  return result;
 });
 
 ipcMain.handle('discord:disconnect', async event => {

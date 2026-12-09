@@ -22,6 +22,9 @@ function rememberDiscordClientToken(client, token) {
 function discordClientToken(client) {
   return client ? (discordClientTokens.get(client) || '') : '';
 }
+function getDiscordClientToken(client = discordClient) {
+  return discordClientToken(client);
+}
 
 // Снимает текущий клиент и закрывает его соединение. Ожидание не используется:
 // destroy() может ждать закрытия websocket, а событие терминальное.
@@ -485,6 +488,7 @@ module.exports = {
   rememberDiscordClientToken,
   detachDiscordClient,
   DISCORD_DISCOVERY_PASSTHROUGH_CODES,
+  getDiscordClientToken,
   getDiscordClient: () => discordClient,
   setDiscordClient: client => { discordClient = client; },
   getDiscordGeneration: () => discordGeneration,

@@ -37,6 +37,7 @@ function mockElectron(userData) {
   const handlers = new Map();
   const created = [];
   let startupError = null;
+  let connectResult = { ok: true };
 
   class BrowserWindow extends EventEmitter {
     constructor(options = {}) {
@@ -120,7 +121,8 @@ function mockElectron(userData) {
     getStartupError() { return startupError; },
     resolveReady() { if (readyResolve) readyResolve(); },
     setOpenDialogResult(result) { openDialogResult = result; },
-    setFromIdResult(contents) { fromIdResult = contents; }
+    setFromIdResult(contents) { fromIdResult = contents; },
+    setConnectResult(result) { connectResult = result; }
   };
 }
 
@@ -173,7 +175,10 @@ function loadApplication() {
           return manager;
         },
         startIdleWatchdog() {}, stopIdleWatchdog() {},
-        handleLocalAudioPlaying: playing => { mocked.delegatedLocalAudio.push(playing); }
+        handleLocalAudioPlaying: playing => { mocked.delegatedLocalAudio.push(playing); },
+        resumeCaptureForPlayback: () => { mocked.captureResumes = (mocked.captureResumes || 0) + 1; return true; },
+        restartCaptureForPlayback: () => { mocked.captureRestarts = (mocked.captureRestarts || 0) + 1; return true; },
+        getIdleState: () => ({ localPlaying: false })
       });
     }
     return loaded;
