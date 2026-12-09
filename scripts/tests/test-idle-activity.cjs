@@ -189,17 +189,34 @@ check('idle suspends after local pause',
   captureCalls.suspend === suspendBefore + 1,
   `suspend calls=${captureCalls.suspend}`);
 
-// Connect Bot resubscribes the live local source even if the playback flag was reset.
+// Connect Bot refreshes the local subscription without inventing playback state.
 I.setCaptureManager(fakeManager);
 I.getIdleState().localPlaying = false;
+mainContents.audible = true;
 I.getIdleState().suspended = true;
 const stopSourceBeforeReconnect = captureCalls.stopSource;
+const addSourceBeforeReconnect = captureCalls.addSource;
 I.restartCaptureForPlayback();
-check('Discord reconnect restarts local capture after the playing flag was reset',
+check('Discord reconnect refreshes capture after the playing flag was reset',
   captureCalls.stopSource === stopSourceBeforeReconnect + 1 &&
-  I.getIdleState().localPlaying === true &&
+  captureCalls.addSource === addSourceBeforeReconnect + 1 &&
+  I.getIdleState().localPlaying === false &&
   I.getIdleState().suspended === false,
   `addSource=${captureCalls.addSource}`);
+mainContents.audible = false;
+
+// Connecting while paused must not mark playback active or cancel idle shutdown.
+const stopSourceBeforePausedConnect = captureCalls.stopSource;
+I.restartCaptureForPlayback();
+check('Discord connect while paused does not restart an inactive local source',
+  captureCalls.stopSource === stopSourceBeforePausedConnect &&
+  I.getIdleState().localPlaying === false,
+  `stopSource=${captureCalls.stopSource}`);
+I.scheduleAudioIdleCheck();
+runFakeTimers();
+check('capture returns to idle after reconnect while paused',
+  I.getIdleState().suspended === true && captureCalls.suspend === suspendBefore + 2,
+  `suspend=${captureCalls.suspend}`);
 
 const failures = results.filter(r => !r.ok);
 for (const r of results) {

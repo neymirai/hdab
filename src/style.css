@@ -494,6 +494,7 @@ input::placeholder { color: var(--text); opacity: .5; }
 .settings-fields select option { color: var(--text); background: var(--surface-raised); }
 .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .button-row { display: flex; align-items: center; gap: 9px; }
+.discord-message { flex: 1; min-width: 0; margin: 0; padding-left: 4px; }
 .settings-card-title { margin: 0 0 4px; font-size: 12px; font-weight: 750; letter-spacing: .08em; }
 .updates-card .hint { margin-top: 0; }
 .theme-card { padding: 21px; border: 1px solid var(--line); border-radius: 13px; background: var(--surface); box-shadow: 0 10px 24px rgba(0,0,0,.18); }
@@ -701,12 +702,10 @@ input[type="range"] { height: 4px; accent-color: var(--highlight); cursor: point
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
-  opacity: .82;
-  transition: background .14s ease, color .14s ease, opacity .14s ease, border-color .14s ease;
+  opacity: 1;
+  transition: background .14s ease, color .14s ease, border-color .14s ease;
 }
 .track .track-remove { color: var(--text) !important; }
-.track:hover .track-remove,
-.track-remove:focus-visible { opacity: 1; }
 .track-remove:hover {
   border-color: var(--btn-border-hover);
   background: var(--btn-bg-hover);

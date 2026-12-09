@@ -17,7 +17,14 @@ const { isPathInside } = require('./paths.js');
 
 const USER_AGENT = 'Hjvfy Discord Audio Bot (+https://github.com/neymirai/hdab)';
 const GITHUB_YT_DLP_LATEST = 'https://github.com/yt-dlp/yt-dlp/releases/latest';
-const GYAN_FFMPEG_BASE = 'https://www.gyan.dev/ffmpeg/builds/';
+const FFMPEG_RELEASE_API = 'https://api.github.com/repos/FFmpeg-Builds/FFmpeg-Builds/releases?per_page=100';
+const FFMPEG_RELEASE_HOSTS = new Set([
+  'github.com',
+  'api.github.com',
+  'release-assets.githubusercontent.com',
+  'objects.githubusercontent.com'
+]);
+const FFMPEG_CHECKSUMS_NAME = 'checksums.sha256';
 
 const COMPONENTS = {
   ytDlp: {
@@ -106,9 +113,17 @@ function parseSha512Sums(text, fileName) {
   return null;
 }
 
-function parseChecksumFile(text) {
-  const match = /^([a-f0-9]{64})$/m.exec(String(text || '').trim());
-  return match ? match[1].toLowerCase() : null;
+function parseChecksumFile(text, fileName = '') {
+  const content = String(text || '').trim();
+  if (!fileName) {
+    const match = /^([a-f0-9]{64})$/i.exec(content);
+    return match ? match[1].toLowerCase() : null;
+  }
+  for (const line of content.split(/\r?\n/)) {
+    const match = /^([a-f0-9]{64})\s+\*?(.+?)\s*$/i.exec(line.trim());
+    if (match && match[2] === fileName) return match[1].toLowerCase();
+  }
+  return null;
 }
 
 function parseYtDlpVersionOutput(output) {
@@ -118,9 +133,47 @@ function parseYtDlpVersionOutput(output) {
 }
 
 function parseFfmpegVersionOutput(output) {
-  const firstLine = String(output || '').trim().split(/\r?\n/)[0] || '';
-  const match = /^ffmpeg version (\d+(?:\.\d+)*)/.exec(firstLine.trim());
-  return match && isSafeVersion(match[1]) ? match[1] : null;
+  const lines = String(output || '').split(/\r?\n/);
+  for (const line of lines) {
+    const match = /^\s*ffmpeg version n?(\d+(?:\.\d+)*)\b/i.exec(line);
+    if (match && isSafeVersion(match[1])) return match[1];
+  }
+  return null;
+}
+
+function isTrustedFfmpegAssetUrl(value) {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && FFMPEG_RELEASE_HOSTS.has(url.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+function parseFfmpegReleaseAssets(releases) {
+  if (!Array.isArray(releases)) return [];
+  return releases
+    .filter(release => !release?.draft && !release?.prerelease && Array.isArray(release?.assets))
+    .flatMap(release => release.assets.map(asset => ({ release, asset })))
+    .map(item => ({ ...item, version: parseFfmpegReleaseVersionFromAssetName(item.asset?.name) }))
+    .filter(item => {
+      const checksumAsset = item.release.assets.find(asset => asset?.name === FFMPEG_CHECKSUMS_NAME);
+      return item.version
+        && item.asset?.browser_download_url
+        && item.asset.size >= COMPONENTS.ffmpeg.minimumDownloadBytes
+        && isTrustedFfmpegAssetUrl(item.asset.browser_download_url)
+        && isTrustedFfmpegAssetUrl(checksumAsset?.browser_download_url);
+    })
+    .sort((left, right) => compareVersions(right.version, left.version));
+}
+
+function parseFfmpegReleaseAsset(release, name) {
+  return release?.assets?.find(asset => asset?.name === name) || null;
+}
+
+function parseFfmpegReleaseVersionFromAssetName(name) {
+  const match = /^ffmpeg-n(\d+(?:\.\d+)+)-latest-win64-gpl-\1\.zip$/.exec(String(name || ''));
+  return match ? match[1] : null;
 }
 
 function parseVersionFromExecutable(name, output) {
@@ -362,7 +415,7 @@ async function getState() {
     const active = resolveActiveComponentSync(name);
     let version = active.version || componentState[name].version || '';
     if (!version && active.path) {
-      version = await executableVersionSafe(name, active.path) || '';
+      try { version = await executableVersionSafe(name, active.path); } catch { version = ''; }
     }
     componentState[name] = {
       ...componentState[name],
@@ -389,28 +442,42 @@ function runProcess(executable, args, options = {}) {
     };
     const child = spawn(executable, args, {
       windowsHide: true,
-      stdio: ['ignore', options.captureOutput ? 'pipe' : 'ignore', 'ignore']
+      stdio: ['ignore', options.captureOutput ? 'pipe' : 'ignore', options.captureOutput ? 'pipe' : 'ignore']
     });
     activeProcesses.add(child);
     let stdout = '';
+    let stderr = '';
     if (options.captureOutput && child.stdout) {
       child.stdout.setEncoding('utf8');
       child.stdout.on('data', chunk => { stdout += chunk; });
+    }
+    if (options.captureOutput && child.stderr) {
+      child.stderr.setEncoding('utf8');
+      child.stderr.on('data', chunk => { stderr += chunk; });
     }
     const timeout = setTimeout(() => {
       finish(() => {
         try { child.kill('SIGKILL'); } catch {}
         const error = new Error('Process timeout.');
         error.code = options.timeoutCode || options.errorCode || 'updatesErrorVersion';
+        error.stdout = stdout;
+        error.stderr = stderr;
         reject(error);
       });
     }, options.timeoutMs || 30_000);
-    child.once('error', error => finish(() => reject(error)));
+    child.once('error', error => finish(() => {
+      error.stdout = stdout;
+      error.stderr = stderr;
+      reject(error);
+    }));
     child.once('close', code => finish(() => {
-      if (code === 0) resolve({ code, stdout });
+      if (code === 0) resolve({ code, stdout, stderr });
       else {
         const error = new Error(`Process exited with code ${code}.`);
         error.code = options.errorCode || 'updatesErrorVersion';
+        error.exitCode = code;
+        error.stdout = stdout;
+        error.stderr = stderr;
         reject(error);
       }
     }));
@@ -418,17 +485,34 @@ function runProcess(executable, args, options = {}) {
 }
 
 async function executableVersionSafe(name, executablePath) {
-  try {
-    if (!executablePath || !fs.existsSync(executablePath)) return null;
-    if (name === 'ytDlp') {
-      const result = await runProcess(executablePath, ['--version'], { captureOutput: true, timeoutMs: 10_000 });
-      return parseYtDlpVersionOutput(result.stdout);
-    }
-    const result = await runProcess(executablePath, ['-version'], { captureOutput: true, timeoutMs: 15_000 });
-    return parseFfmpegVersionOutput(result.stdout);
-  } catch {
-    return null;
+  if (!executablePath || !fs.existsSync(executablePath)) {
+    const error = new Error(`Component ${COMPONENTS[name].id} executable is missing.`);
+    error.code = 'updatesErrorVersion';
+    throw error;
   }
+  if (name === 'ytDlp') {
+    const result = await runProcess(executablePath, ['--version'], { captureOutput: true, timeoutMs: 10_000 });
+    const version = parseYtDlpVersionOutput(result.stdout);
+    if (!version) {
+      const error = new Error(`Component ${COMPONENTS[name].id} did not print a recognizable version.`);
+      error.code = 'updatesErrorVersion';
+      error.stdout = result.stdout;
+      error.stderr = result.stderr;
+      throw error;
+    }
+    return version;
+  }
+  const result = await runProcess(executablePath, ['-version'], { captureOutput: true, timeoutMs: 15_000 });
+  const output = `${result.stdout}\n${result.stderr}`;
+  const version = parseFfmpegVersionOutput(output);
+  if (!version) {
+    const error = new Error(`Component ${COMPONENTS[name].id} did not print a recognizable version.`);
+    error.code = 'updatesErrorVersion';
+    error.stdout = result.stdout;
+    error.stderr = result.stderr;
+    throw error;
+  }
+  return version;
 }
 
 async function verifyExecutableVersion(name, executablePath, expectedVersion) {
@@ -494,7 +578,7 @@ function requestOnce(url, options = {}) {
       method: options.method || 'GET',
       headers: {
         'User-Agent': USER_AGENT,
-        Accept: options.accept || '*/*'
+        Accept: options.accept || (parsedUrl.hostname === 'api.github.com' ? 'application/vnd.github+json' : '*/*')
       }
     }, response => {
       activeRequests.add(request);
@@ -524,6 +608,17 @@ async function followRedirects(url, options = {}, redirectCount = 0) {
     error.code = 'updatesNetworkFailed';
     throw error;
   }
+  const parsedUrl = new URL(url);
+  if (parsedUrl.protocol !== 'https:') {
+    const error = new Error('Only HTTPS update endpoints are allowed.');
+    error.code = 'updatesNetworkFailed';
+    throw error;
+  }
+  if (options.allowedHosts && !options.allowedHosts.has(parsedUrl.hostname.toLowerCase())) {
+    const error = new Error('Update URL host is not trusted.');
+    error.code = 'updatesNetworkFailed';
+    throw error;
+  }
   const result = await requestOnce(url, options);
   if (result.statusCode >= 300 && result.statusCode < 400 && result.headers.location) {
     result.response.resume();
@@ -545,7 +640,7 @@ async function followRedirects(url, options = {}, redirectCount = 0) {
   return result;
 }
 
-async function readText(url) {
+async function readText(url, options = {}) {
   let result;
   for (let attempt = 0; ; attempt += 1) {
     if (shutdownStarted()) {
@@ -554,7 +649,7 @@ async function readText(url) {
       throw error;
     }
     try {
-      result = await followRedirects(url);
+      result = await followRedirects(url, { ...options, method: options.method || 'GET' });
       break;
     } catch (error) {
       if (attempt >= UPDATE_RETRY_ATTEMPTS || shutdownStarted() || !RETRYABLE_UPDATE_STATUS.has(error.statusCode)) throw error;
@@ -574,7 +669,10 @@ async function readText(url) {
 }
 
 async function downloadFileTo(url, destination, options = {}) {
-  const result = await followRedirects(url, { timeoutMs: options.timeoutMs || 120_000 });
+  const result = await followRedirects(url, {
+    timeoutMs: options.timeoutMs || 120_000,
+    allowedHosts: options.allowedHosts
+  });
   const total = Number(result.headers['content-length'] || 0);
   const hash = crypto.createHash(options.algorithm || 'sha512');
   const writeStream = fs.createWriteStream(destination);
@@ -671,17 +769,35 @@ async function fetchYtDlpReleaseInfo() {
 }
 
 async function fetchFfmpegReleaseInfo() {
-  const versionText = await readText(`${GYAN_FFMPEG_BASE}ffmpeg-release-essentials.7z.ver`);
-  const version = versionText.trim();
-  if (!isSafeVersion(version)) {
-    const error = new Error('Upstream FFmpeg version is unknown.');
+  const releaseText = await readText(FFMPEG_RELEASE_API);
+  let release;
+  try {
+    release = JSON.parse(releaseText);
+  } catch {
+    const error = new Error('FFmpeg release metadata is invalid.');
     error.code = 'updatesReleaseUnknown';
     throw error;
   }
-  const checksumText = await readText(`${GYAN_FFMPEG_BASE}ffmpeg-release-essentials.7z.sha256`);
-  const checksum = parseChecksumFile(checksumText);
+  if (!Array.isArray(release)) {
+    const error = new Error('FFmpeg release metadata is incomplete.');
+    error.code = 'updatesReleaseUnknown';
+    throw error;
+  }
+  const assets = parseFfmpegReleaseAssets(release);
+  const selected = assets[0];
+  const version = selected?.version;
+  const asset = selected?.asset;
+  const archiveName = asset?.name || '';
+  const checksumsAsset = parseFfmpegReleaseAsset(selected?.release, FFMPEG_CHECKSUMS_NAME);
+  if (!asset || !checksumsAsset?.browser_download_url || !isTrustedFfmpegAssetUrl(checksumsAsset.browser_download_url) || !isSafeVersion(version)) {
+    const error = new Error('The FFmpeg Windows release asset or version is missing.');
+    error.code = 'updatesReleaseUnknown';
+    throw error;
+  }
+  const checksumText = await readText(checksumsAsset.browser_download_url, { allowedHosts: FFMPEG_RELEASE_HOSTS });
+  const checksum = parseChecksumFile(checksumText, archiveName);
   if (!checksum) {
-    const error = new Error('Upstream FFmpeg checksum is missing.');
+    const error = new Error('FFmpeg archive checksum is missing from the release.');
     error.code = 'updatesChecksumFailed';
     throw error;
   }
@@ -689,7 +805,8 @@ async function fetchFfmpegReleaseInfo() {
     version,
     checksum,
     algorithm: 'sha256',
-    downloadUrl: `${GYAN_FFMPEG_BASE}ffmpeg-release-essentials.7z`
+    downloadUrl: asset.browser_download_url,
+    allowedHosts: FFMPEG_RELEASE_HOSTS
   };
 }
 
@@ -729,11 +846,12 @@ async function downloadAndInstallComponent(name, info) {
         onProgress: progress => patchState(name, { progress: progress.percent || 0 })
       });
     } else {
-      const archivePath = path.join(temporaryDirectory, 'ffmpeg-release-essentials.7z');
+      const archivePath = path.join(temporaryDirectory, path.basename(info.downloadUrl));
       await downloadFileTo(info.downloadUrl, archivePath, {
         algorithm: info.algorithm,
         expectedChecksum: info.checksum,
         minimumBytes: COMPONENTS[name].minimumDownloadBytes,
+        allowedHosts: info.allowedHosts,
         onProgress: progress => patchState(name, { progress: progress.percent || 0 })
       });
       const sevenZip = resolveSevenZipExecutable();
@@ -867,7 +985,14 @@ async function runComponentCheck(name) {
     });
     return getStateSnapshot().components[name];
   } catch (error) {
-    console.warn(`Component update failed for ${COMPONENTS[name].id}:`, error);
+    console.warn(`Component update failed for ${COMPONENTS[name].id}:`, {
+      message: error?.message,
+      code: error?.code,
+      exitCode: error?.exitCode,
+      nativeErrorCode: error?.code,
+      stdout: error?.stdout ? String(error.stdout).slice(0, 2000) : undefined,
+      stderr: error?.stderr ? String(error.stderr).slice(0, 2000) : undefined
+    });
     patchState(name, {
       status: 'error',
       progress: 0,
@@ -966,5 +1091,9 @@ module.exports = {
   parseChecksumFile,
   parseVersionFromExecutable,
   isSafeComponentRelativePath,
+  parseFfmpegReleaseAsset,
+  parseFfmpegReleaseVersionFromAssetName,
+  isTrustedFfmpegAssetUrl,
+  parseFfmpegReleaseAssets,
   buildVersionDirectoryName
 };

@@ -292,6 +292,8 @@ test('discord status publishes the full state and merges patches', () => {
       guild: { id: 'g1', name: 'Guild' },
       channel: { id: 'c1', name: 'General' },
       audio: 'ok',
+      audioCapture: 'idle',
+      audioError: '',
       attempt: 2
     }
   });
@@ -300,6 +302,9 @@ test('discord status publishes the full state and merges patches', () => {
   appWindow.publishDiscordState({ phase: 'error', code: 'voiceLost', audio: 'failed' });
   assert.equal(sent.at(-1).payload.guild.id, 'g1');
   assert.equal(sent.at(-1).payload.audio, 'failed');
+  appWindow.publishDiscordState({ audioCapture: 'recovering', audioError: 'capture window restarting' });
+  assert.equal(sent.at(-1).payload.audioCapture, 'recovering');
+  assert.equal(sent.at(-1).payload.audioError, 'capture window restarting');
 
   // Сброс возвращает всё к «не подключено».
   appWindow.resetDiscordState();
@@ -312,6 +317,8 @@ test('discord status publishes the full state and merges patches', () => {
     guild: null,
     channel: null,
     audio: 'idle',
+    audioCapture: 'idle',
+    audioError: '',
     attempt: 0
   });
 });

@@ -161,6 +161,8 @@ function resetDiscordState() {
     guild: null,
     channel: null,
     audio: 'idle',
+    audioCapture: 'idle',
+    audioError: '',
     attempt: 0
   });
 }
@@ -173,6 +175,8 @@ function publishDiscordState(patch = {}) {
     guild: discordState.guild || null,
     channel: discordState.channel || null,
     audio: discordState.audio || 'idle',
+    audioCapture: discordState.audioCapture || 'idle',
+    audioError: discordState.audioError || '',
     attempt: discordState.attempt || 0
   });
 }

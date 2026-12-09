@@ -106,6 +106,9 @@ const {
 } = voiceDomain;
 // Статусы публикует домен окна; хук простоя — из аудио-домена.
 setVoiceStatusHooks({ publishDiscordState, resetDiscordState });
+audioDomain.setCaptureStatusHook(({ status, error }) => {
+  publishDiscordState({ audioCapture: status, audioError: error || '' });
+});
 setVoiceIdleHooks({ getIdleState: () => audioDomain.getIdleState() });
 
 // Домен Discord-клиента: загрузка списка серверов для панели настроек и

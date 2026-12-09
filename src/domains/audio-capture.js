@@ -45,6 +45,12 @@ function setPlayerHooks(hooks) {
 function setShutdownGuard(provider) {
   shutdownStarted = typeof provider === 'function' ? provider : () => false;
 }
+function setCaptureStatusHook(hook) {
+  captureStatusHook = typeof hook === 'function' ? hook : () => {};
+}
+function publishCaptureStatus(status, error = '') {
+  captureStatusHook({ status, error });
+}
 const isWindowAlive = () => Boolean(mainWindow && !mainWindow.isDestroyed());
 const mainContents = () => (isWindowAlive() ? mainWindow.webContents : null);
 
@@ -53,6 +59,7 @@ const browserAudioBindings = new Map();
 let browserAudioCaptureGain = 1;
 let localAudioCaptureRetryTimer = null;
 let localAudioCaptureRetryAttempts = 0;
+let captureStatusHook = () => {};
 const BROWSER_AUDIO_RECONNECT_BASE_MS = 350;
 const BROWSER_AUDIO_RECONNECT_MAX_MS = 5_000;
 const BROWSER_AUDIO_STABLE_MS = 30_000;
@@ -445,6 +452,7 @@ class AudioCaptureManager {
   _handleCaptureWindowFailure(captureWindow, error) {
     if (this.destroyed || this.captureWindow !== captureWindow) return;
 
+    publishCaptureStatus('recovering', error?.message || String(error));
     console.error('Hjvfy Discord Audio Bot audio capture renderer failed; restarting it:', error);
     // A renderer exit is transient. Keep startup waiters alive while the
     // bounded restart loop recreates the hidden capture window. waitUntilReady
@@ -511,6 +519,7 @@ class AudioCaptureManager {
 
   _handleCaptureReady = event => {
     if (event.sender !== this.captureWindow?.webContents || this.destroyed) return;
+    publishCaptureStatus('ready');
     this.windowReady = true;
     this.restartAttempts = 0;
     this.lastCaptureFailure = null;
@@ -526,6 +535,7 @@ class AudioCaptureManager {
 
   _handleCaptureError = (event, message) => {
     if (event.sender !== this.captureWindow?.webContents) return;
+    publishCaptureStatus('failed', message || 'Unknown audio capture initialization error');
     const failedWindow = this.captureWindow;
     this._handleCaptureWindowFailure(
       failedWindow,
@@ -552,6 +562,7 @@ class AudioCaptureManager {
     }
     this.sources.add(sourceId);
     this.sourceRequestIds.set(sourceId, requestId);
+    if (isWindowAlive() && mainContents().id === sourceId) publishCaptureStatus('connected');
     clearTimeout(pending.timer);
     this.pendingSources.delete(sourceId);
     pending.resolve();
@@ -577,6 +588,7 @@ class AudioCaptureManager {
   _handleSourceError = (event, id, requestId, message) => {
     if (event.sender !== this.captureWindow?.webContents) return;
     const sourceId = Number(id);
+    const isLocalSource = isWindowAlive() && mainContents().id === sourceId;
     const pending = this.pendingSources.get(sourceId);
     if (pending && pending.requestId === requestId) {
       clearTimeout(pending.timer);
@@ -587,7 +599,8 @@ class AudioCaptureManager {
     }
     this.sources.delete(sourceId);
     this.sourceRequestIds.delete(sourceId);
-    if (isWindowAlive() && mainContents().id === sourceId) {
+    if (isLocalSource) {
+      publishCaptureStatus('failed', message || 'Local audio source failed');
       queueLocalAudioCaptureRetry(mainContents(), 350);
     }
     const failedBinding = browserAudioBindings.get(sourceId);
@@ -600,6 +613,9 @@ class AudioCaptureManager {
     if (event.sender !== this.captureWindow?.webContents) return;
     const sourceId = Number(id);
     if (this.sourceRequestIds.get(sourceId) !== requestId) return;
+    if (isWindowAlive() && mainContents().id === sourceId) {
+      publishCaptureStatus('failed', 'Local audio source ended');
+    }
     this.sources.delete(sourceId);
     this.sourceRequestIds.delete(sourceId);
     if (isWindowAlive()) {
@@ -978,6 +994,7 @@ async function attachLocalAudioCapture(contents) {
 module.exports = {
   setMainWindow,
   setPlayerHooks,
+  setCaptureStatusHook,
   setShutdownGuard,
   createCaptureManager: onFrame => {
     captureManager = new AudioCaptureManager(onFrame);
@@ -1043,19 +1060,22 @@ module.exports = {
     return !idleAudioState.suspended;
   },
   restartCaptureForPlayback() {
-    if (shutdownStarted()) return false;
-    // A new Discord connection must re-subscribe to the local source even if
-    // the renderer's playing flag was reset while Discord was disconnected.
-    if (isWindowAlive()) idleAudioState.localPlaying = true;
-    noteAudioActivity();
+    if (shutdownStarted() || !isWindowAlive()) return false;
+    const contents = mainContents();
     const manager = captureManager;
-    if (manager && !manager.destroyed && isWindowAlive()) {
-      const contents = mainContents();
-      const id = Number(contents.id);
+    if (!manager || manager.destroyed) return false;
+
+    if (idleAudioState.localPlaying || contentsIsAudible(contents)) {
+      noteAudioActivity();
+    } else if (idleAudioState.suspended) {
+      resumeAudioCapture();
+      scheduleAudioIdleCheck();
+    }
+
+    const id = Number(contents.id);
+    if (idleAudioState.localPlaying || contentsIsAudible(contents)) {
       manager.stopSource(id, { keepDesired: true });
       attachLocalAudioCapture(contents);
-    } else {
-      ensureLocalAudioCapture();
     }
     return !idleAudioState.suspended;
   },
@@ -1065,8 +1085,11 @@ module.exports = {
     // участвует в audioIsActive() и разрешает «дозвон» ensureLocalAudioCapture.
     idleAudioState.localPlaying = Boolean(playing);
     if (playing) {
+      publishCaptureStatus('playing');
       noteAudioActivity();
+      ensureLocalAudioCapture();
     } else {
+      publishCaptureStatus('paused');
       scheduleAudioIdleCheck();
     }
   },
@@ -1075,6 +1098,7 @@ module.exports = {
   resetLocalAudioState() {
     cancelAudioIdleTimer();
     stopIdleWatchdog();
+    publishCaptureStatus('idle');
     idleAudioState.localPlaying = false;
     if (localAudioCaptureRetryTimer) clearTimeout(localAudioCaptureRetryTimer);
     localAudioCaptureRetryTimer = null;
@@ -1120,7 +1144,10 @@ module.exports = {
     // Новая страница или пересоздание renderer: сигнал «играю» от старого
     // документа больше не актуален, иначе флаг localPlaying навсегда
     // заблокировал бы переход захвата в простой.
-    if (mainContents() === contents) idleAudioState.localPlaying = false;
+    if (mainContents() === contents) {
+      idleAudioState.localPlaying = false;
+      publishCaptureStatus('idle');
+    }
     captureManager?.stopSource(contents.id);
   }
 };

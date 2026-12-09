@@ -38,17 +38,61 @@ test('SHA2-512SUMS entry is found only for yt-dlp.exe', () => {
   assert.equal(domain.parseSha512Sums(sums, 'missing.exe'), null);
 });
 
-test('FFmpeg checksum file accepts exactly one SHA-256 digest', () => {
+test('FFmpeg release metadata selects the dated Windows asset and matching checksum', () => {
   const checksum = 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd';
+  const archiveName = 'ffmpeg-n9.1-latest-win64-gpl-9.1.zip';
+  const manifest = `${'a'.repeat(64)}  unrelated.zip\n${checksum} *${archiveName}\n`;
   assert.equal(domain.parseChecksumFile(`${checksum}\n`), checksum);
+  assert.equal(domain.parseChecksumFile(manifest, archiveName), checksum);
+  assert.equal(domain.parseChecksumFile(manifest, 'other.zip'), null);
   assert.equal(domain.parseChecksumFile('    b9bbbb3   ffmpeg.exe'), null);
   assert.equal(domain.parseChecksumFile(''), null);
+
+  const release = {
+    name: 'Latest Auto-Build (2026-12-09 12:43)',
+    assets: [
+      { name: archiveName, size: 200_000_000, browser_download_url: `https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/${archiveName}` },
+      { name: 'ffmpeg-n8.1-latest-win64-gpl-8.1.zip', size: 200_000_000, browser_download_url: 'https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/v8/ffmpeg-n8.1-latest-win64-gpl-8.1.zip' },
+      { name: 'checksums.sha256', browser_download_url: 'https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/checksums.sha256' },
+      { name: 'ffmpeg-master-latest-winarm64-gpl.zip' }
+    ]
+  };
+  assert.equal(domain.parseFfmpegReleaseVersionFromAssetName(archiveName), '9.1');
+  assert.equal(domain.parseFfmpegReleaseVersionFromAssetName('ffmpeg-n8.1-latest-win64-gpl-8.1.zip'), '8.1');
+  assert.equal(domain.parseFfmpegReleaseVersionFromAssetName('ffmpeg-master-latest-win64-gpl.zip'), null);
+  assert.equal(domain.isTrustedFfmpegAssetUrl('https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/file.zip'), true);
+  assert.equal(domain.isTrustedFfmpegAssetUrl('https://evil.example/file.zip'), false);
+  assert.equal(domain.isTrustedFfmpegAssetUrl('http://github.com/file.zip'), false);
+  assert.equal(domain.parseFfmpegReleaseAsset(release, archiveName).browser_download_url.includes('win64'), true);
+  assert.equal(domain.parseFfmpegReleaseAsset(release, 'missing.zip'), null);
+
+  const olderRelease = {
+    draft: false,
+    prerelease: false,
+    assets: [
+      { name: 'ffmpeg-n8.1-latest-win64-gpl-8.1.zip', size: 200_000_000, browser_download_url: 'https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/v8/ffmpeg-n8.1-latest-win64-gpl-8.1.zip' },
+      { name: 'checksums.sha256', browser_download_url: 'https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/v8/checksums.sha256' }
+    ]
+  };
+  const newerRelease = { draft: false, prerelease: false, assets: release.assets };
+  const selectedAssets = domain.parseFfmpegReleaseAssets([olderRelease, newerRelease]);
+  assert.equal(selectedAssets[0].version, '9.1');
+  assert.equal(selectedAssets[0].release, newerRelease);
+  assert.equal(domain.parseFfmpegReleaseAssets({ assets: [] }).length, 0);
 });
 
 test('executable version outputs map to release versions', () => {
   assert.equal(domain.parseVersionFromExecutable('ytDlp', '2026.11.23\nextra output'), '2026.11.23');
   assert.equal(
     domain.parseVersionFromExecutable('ffmpeg', 'ffmpeg version 9.1-essentials_build-www.gyan.dev\nbuilt with gcc'),
+    '9.1'
+  );
+  assert.equal(
+    domain.parseVersionFromExecutable('ffmpeg', 'ffmpeg version n9.1 Copyright (c) FFmpeg developers'),
+    '9.1'
+  );
+  assert.equal(
+    domain.parseVersionFromExecutable('ffmpeg', 'WARNING: runtime message\nffmpeg version 9.1 Copyright (c) FFmpeg developers'),
     '9.1'
   );
   assert.equal(domain.parseVersionFromExecutable('ytDlp', 'unknown'), null);
@@ -67,6 +111,21 @@ test('version directories stay stable and checksum-derived', () => {
   const checksum = '0123456789abcdef';
   assert.equal(domain.buildVersionDirectoryName('9.1', checksum), '9.1@0123456789ab');
   assert.equal(domain.buildVersionDirectoryName('9.1', 'not-a-checksum'), '9.1@unknown');
+});
+
+test('version probe errors preserve the underlying process failure', async () => {
+  const tempDir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'hdab-version-probe-'));
+  const executablePath = path.join(tempDir, 'fake-ffmpeg.exe');
+  fs.writeFileSync(executablePath, 'not an executable');
+  try {
+    await assert.rejects(domain.executableVersionSafe('ffmpeg', executablePath), error => {
+      assert.ok(error.code);
+      assert.ok(error.message);
+      return true;
+    });
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
 });
 
 test('executable version checks read component stdout', async () => {

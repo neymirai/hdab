@@ -11,7 +11,18 @@ const path = require('node:path');
 const Module = require('module');
 const vm = require('node:vm');
 const { EventEmitter } = require('node:events');
-const { test } = require('node:test');
+const { test, afterEach } = require('node:test');
+const baselineProcessListeners = new Map(['uncaughtException', 'unhandledRejection'].map(event => [
+  event,
+  new Set(process.listeners(event))
+]));
+afterEach(() => {
+  for (const [event, baseline] of baselineProcessListeners) {
+    for (const listener of process.listeners(event)) {
+      if (!baseline.has(listener)) process.removeListener(event, listener);
+    }
+  }
+});
 
 const root = path.resolve(__dirname, '..', '..');
 // Тест запускает настоящий main.js: автопроверка компонентов не должна уходить
